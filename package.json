@@ -2,11 +2,14 @@
   "name": "docagent",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --experimental-strip-types --test tests/logic.test.ts",
+    "pipeline": "node --env-file=.env.local --experimental-strip-types scripts/run-pipeline.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.130",

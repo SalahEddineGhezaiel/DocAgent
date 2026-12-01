@@ -1,0 +1,75 @@
+import { z } from "zod";
+
+export type Block = { id: string; type: "heading" | "paragraph" | "list_item"; text: string };
+
+const severity = z.enum(["low", "medium", "high"]);
+
+export const analysisSchema = z.object({
+  docType: z.string().describe("short snake_case type, e.g. meeting_report, contract, cv, invoice, policy, article"),
+  language: z.string().describe("ISO 639-1 code of the document's language, e.g. fr, en"),
+  audience: z.string(),
+  sections: z.array(z.object({ title: z.string(), blockIds: z.array(z.string()) })),
+  readingLevel: z.string(),
+  topics: z.array(z.string()),
+});
+export type Analysis = z.infer<typeof analysisSchema>;
+
+export const editSchema = z.object({
+  blockId: z.string(),
+  kind: z.enum(["spelling", "grammar", "clarity", "simplify"]),
+  original: z.string().describe("exact substring copied verbatim from the block"),
+  suggestion: z.string().describe("replacement text for `original`"),
+  reason: z.string(),
+});
+export type Edit = z.infer<typeof editSchema>;
+export const editorSchema = z.object({ edits: z.array(editSchema) });
+
+export const factSchema = z.object({
+  entity: z.string(),
+  attribute: z.string(),
+  value: z.string(),
+  blockId: z.string(),
+});
+export type Fact = z.infer<typeof factSchema>;
+export const factsSchema = z.object({ facts: z.array(factSchema) });
+
+export const issueSchema = z.object({
+  kind: z.enum(["contradiction", "missing", "kb_conflict"]),
+  severity,
+  description: z.string(),
+  blockIds: z.array(z.string()),
+  evidence: z.array(z.string()),
+  kbSources: z.array(z.string()),
+});
+export type Issue = z.infer<typeof issueSchema>;
+
+export const checklistSchema = z.object({ fields: z.array(z.string()) });
+export const missingSchema = z.object({
+  missing: z.array(
+    z.object({
+      description: z.string(),
+      severity,
+      blockIds: z.array(z.string()).describe("blocks where this info would belong; may be empty"),
+    }),
+  ),
+});
+
+const fieldValue = z.union([z.string(), z.number(), z.array(z.string()), z.null()]);
+// Provider JSON schemas handle arrays better than open records, so the model returns key/value pairs.
+export const structurerLlmSchema = z.object({
+  schemaName: z.string(),
+  fields: z.array(z.object({ key: z.string(), value: fieldValue })),
+});
+export type Structured = { schemaName: string; fields: Record<string, z.infer<typeof fieldValue>> };
+
+export const reportLlmSchema = z.object({
+  tldr: z.string(),
+  summary: z.string(),
+  keyPoints: z.array(z.string()),
+});
+export type Report = z.infer<typeof reportLlmSchema>;
+
+// "incomplete" instead of a number when an agent the score depends on failed: a missing check is not a clean bill.
+export type Score =
+  | { status: "complete"; before: number; afterEdits: number }
+  | { status: "incomplete"; failedAgents: string[] };
