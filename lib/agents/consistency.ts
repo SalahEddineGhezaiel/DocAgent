@@ -27,7 +27,7 @@ Report:
 - each checklist field that is absent, or too vague to act on (e.g. "in two weeks" with no date or place);
 - essential information the document's own subject obviously needs but omits (e.g. an event with no date).
 Never report information that is present and precise. For each item give a short description, a severity, and the ids of the blocks where it would belong (may be empty).
-Answer the descriptions in the document's language.`;
+Write the descriptions in the output language.`;
 
 const CHECKLISTS: Record<string, string[]> = {
   meeting_report: [
@@ -70,7 +70,7 @@ async function extractFacts(blocks: Block[]): Promise<Fact[]> {
   return output.facts.filter((f) => ids.has(f.blockId));
 }
 
-async function findMissing(blocks: Block[], analysis: Analysis): Promise<Issue[]> {
+async function findMissing(blocks: Block[], analysis: Analysis, outputLanguage: string): Promise<Issue[]> {
   const checklist =
     CHECKLISTS[analysis.docType] ??
     (
@@ -87,7 +87,7 @@ async function findMissing(blocks: Block[], analysis: Analysis): Promise<Issue[]
     model: MODELS.consistency,
     timeout: LLM_TIMEOUT_MS,
     system: MISSING_SYSTEM,
-    prompt: `Document language: ${analysis.language}\nExpected fields: ${checklist.join("; ")}\n\n${formatBlocks(blocks)}`,
+    prompt: `Output language: ${outputLanguage}\nExpected fields: ${checklist.join("; ")}\n\n${formatBlocks(blocks)}`,
     output: Output.object({ schema: missingSchema }),
   });
   const ids = new Set(blocks.map((b) => b.id));
@@ -102,7 +102,7 @@ async function findMissing(blocks: Block[], analysis: Analysis): Promise<Issue[]
 }
 
 // shortcut: no knowledge-base check (step 4) yet; added with RAG in phase 4.
-export async function consistency(blocks: Block[], analysis: Analysis): Promise<Issue[]> {
-  const [facts, missing] = await Promise.all([extractFacts(blocks), findMissing(blocks, analysis)]);
+export async function consistency(blocks: Block[], analysis: Analysis, outputLanguage: string): Promise<Issue[]> {
+  const [facts, missing] = await Promise.all([extractFacts(blocks), findMissing(blocks, analysis, outputLanguage)]);
   return [...findContradictions(facts), ...missing];
 }

@@ -125,4 +125,6 @@ Plus: upload zone, "Load example" button (loads a fixture), export bar, Ask pane
 4. **RAG**: `npm run build-kb` creates `data/kb-index.json` from `knowledge/`. Consistency now also flags: deadline 20 Jan vs 15 Jan in the rules, 60 volunteers vs max 50 — with a citation to the rules chunk.
 5. **Ask**: "Quelle est la date limite d'inscription ?" → answers 15 January citing the rules, and points out the document says the 20th.
 6. **Routing + Verifier**: agents use the routing table; kill one key → fallback works; trace shows models.
+   - The Verifier must also check the Reporter's summary claims (tldr, summary, keyPoints) against the document, not just the findings: unsupported claims are removed or the summary is regenerated. This needs a check after the Reporter runs.
+   - It must drop the known false positives listed in `fixtures/doc-festival.expected.md`.
 7. **Export + deploy**: exports work; deployed on Vercel with env vars.

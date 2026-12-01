@@ -4,6 +4,22 @@ export type Block = { id: string; type: "heading" | "paragraph" | "list_item"; t
 
 const severity = z.enum(["low", "medium", "high"]);
 
+// POST /api/analyze body. Limits keep one request within free-tier token budgets.
+export const analyzeRequestSchema = z.object({
+  text: z.string().trim().min(1).max(200_000),
+  /** Language for explanations (reasons, issues, summary), e.g. "en". Default: the document's language. */
+  language: z.string().trim().min(2).max(40).optional(),
+  /** Structured-data keys to extract. Empty or missing: chosen automatically from the detected doc type. */
+  fields: z.array(z.string().trim().min(1).max(60)).max(50).optional(),
+  /** Extra reference documents for the knowledge-base check. */
+  knowledgeBase: z
+    .array(z.object({ name: z.string().trim().min(1).max(200), text: z.string().max(200_000) }))
+    .max(20)
+    .optional(),
+});
+export type AnalyzeRequest = z.infer<typeof analyzeRequestSchema>;
+export type AnalyzeOptions = Omit<AnalyzeRequest, "text">;
+
 export const analysisSchema = z.object({
   docType: z.string().describe("short snake_case type, e.g. meeting_report, contract, cv, invoice, policy, article"),
   language: z.string().describe("ISO 639-1 code of the document's language, e.g. fr, en"),

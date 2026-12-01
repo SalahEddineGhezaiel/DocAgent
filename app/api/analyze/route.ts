@@ -1,23 +1,23 @@
-import { z } from "zod";
-import { runPipeline } from "@/lib/orchestrator";
+import { runPipeline, type StreamMessage } from "@/lib/orchestrator";
+import { analyzeRequestSchema } from "@/lib/schemas";
 
 export const maxDuration = 300;
 
-const bodySchema = z.object({ text: z.string().trim().min(1).max(200_000) });
-
 // Streams NDJSON: {type:"progress", agent, status, ms?, count?, error?}* then {type:"result", result} or {type:"error", error}.
+// Format documented in README.md ("How to integrate").
 export async function POST(req: Request) {
-  const body = bodySchema.safeParse(await req.json().catch(() => null));
+  const body = analyzeRequestSchema.safeParse(await req.json().catch(() => null));
   if (!body.success) {
-    return Response.json({ error: "Body must be { text: string } (1 to 200 000 characters)." }, { status: 400 });
+    return Response.json({ error: `Invalid request: ${body.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}` }, { status: 400 });
   }
+  const { text, ...options } = body.data;
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (obj: unknown) => controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
+      const send = (obj: StreamMessage) => controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
       try {
-        const result = await runPipeline(body.data.text, (e) => send({ type: "progress", ...e }));
+        const result = await runPipeline(text, (e) => send({ type: "progress", ...e }), options);
         send({ type: "result", result });
       } catch (e) {
         send({ type: "error", error: e instanceof Error ? e.message : String(e) });

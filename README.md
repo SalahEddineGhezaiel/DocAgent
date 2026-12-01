@@ -1,36 +1,129 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# DocAgent
 
-## Getting Started
+Give it a document (paste or upload); AI agents return:
 
-First, run the development server:
+- **Improvements**: spelling, grammar, clarity and simplification edits you accept or reject one by one
+- **Consistency report**: internal contradictions and missing information
+- **Structured data**: key fields extracted as JSON and shown as a table
+- **Summary** and a quality score, plus a live trace of the agents at work
+
+Stack: Next.js (App Router), TypeScript, Tailwind, shadcn/ui, Vercel AI SDK with Gemini and Groq, zod. The full spec is in [CLAUDE.md](CLAUDE.md).
+
+## Run locally
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.local.example .env.local   # then fill in GEMINI_API_KEY and GROQ_API_KEY
+npm run dev                        # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+| Command | What it does |
+|---|---|
+| `npm run dev` | Demo app with "Load example" |
+| `npm run pipeline -- [file.md]` | Runs the agents on a file (default: the festival fixture) and prints every result |
+| `npm test` | Tests for the code-only logic (no API calls) |
+| `npm run build` | Production build |
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## How to integrate
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+DocAgent is one API route plus one React component. The component talks only to `POST /api/analyze`.
 
-## Learn More
+### 1. Copy the files
 
-To learn more about Next.js, take a look at the following resources:
+Copy these into your Next.js (App Router) app, keeping the paths:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- `app/api/analyze/route.ts`
+- `lib/` (agents, orchestrator, schemas, models, ingest, score)
+- `components/docagent/` and the shadcn components it uses: `components/ui/{button,badge,tabs,textarea}.tsx`
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Install the dependencies: `ai @ai-sdk/google @ai-sdk/groq zod sonner lucide-react`, plus shadcn/ui and Tailwind. Copy `"allowImportingTsExtensions": true` into your `tsconfig.json` too, because `lib/` imports use `.ts` extensions. Set `GEMINI_API_KEY` and `GROQ_API_KEY` as server environment variables; they are never sent to the browser.
 
-## Deploy on Vercel
+### 2. Use the component
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```tsx
+import { DocAgent } from "@/components/docagent";
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+export default function Page() {
+  return (
+    <DocAgent
+      language="en"                                  // explanations in English, whatever the doc language
+      fields={["client", "amount_eur", "due_date"]}  // omit to auto-detect from the document type
+      knowledgeBase={[{ name: "policy", text: policyMarkdown }]}
+      theme={{ accent: "#0f766e", contradiction: "#b91c1c" }}
+      examples={[{ label: "Sample invoice", text: sampleText }]}
+    />
+  );
+}
+```
+
+| Prop | Type | Default | Meaning |
+|---|---|---|---|
+| `knowledgeBase` | `{ name: string; text: string }[]` | none | Extra reference documents to check against. Accepted now; used once the knowledge-base check (phase 4, RAG) is in place. |
+| `fields` | `string[]` | auto | Structured-data keys to extract, in this order. Empty or missing: chosen from the detected document type. |
+| `language` | `string` | document's language | Language of reasons, issue descriptions and the summary. Edit suggestions always stay in the document's language. |
+| `theme` | `Partial<Record<"accent" \| kind, string>>` | built-in palette | Any CSS colors. Kinds: `spelling`, `grammar`, `clarity`, `simplify`, `contradiction`, `missing`, `kb_conflict`. |
+| `examples` | `{ label: string; text: string }[]` | `[]` | Shown as "Load example" buttons. |
+| `className` | `string` | none | Extra classes on the root element. |
+
+### 3. Or call the API directly
+
+`POST /api/analyze` with `Content-Type: application/json`:
+
+```jsonc
+{
+  "text": "# My document\n\nMarkdown or plain text…", // required, 1 to 200 000 characters
+  "language": "en",                                 // optional
+  "fields": ["client", "amount_eur"],               // optional, at most 50
+  "knowledgeBase": [{ "name": "policy", "text": "…" }] // optional, at most 20
+}
+```
+
+An invalid body gets `400 { "error": "Invalid request: …" }`.
+
+Otherwise the response is a stream of **NDJSON** (`application/x-ndjson`): one JSON object per line.
+
+```jsonc
+{"type":"progress","agent":"analyst","status":"running"}
+{"type":"progress","agent":"analyst","status":"done","ms":1560,"count":7}
+{"type":"progress","agent":"editor","status":"failed","ms":60013,"error":"The operation was aborted due to timeout"}
+…
+{"type":"result","result":{ … }}   // last line on success
+{"type":"error","error":"…"}        // last line if the whole run failed (empty document, Analyst failed)
+```
+
+`agent` is one of `analyst`, `editor`, `consistency`, `structurer`, `reporter`. The `result` object:
+
+```ts
+type AnalyzeResult = {
+  blocks: { id: string; type: "heading" | "paragraph" | "list_item"; text: string }[]; // ids b1, b2, …
+  analysis: { docType: string; language: string; audience: string; readingLevel: string;
+              topics: string[]; sections: { title: string; blockIds: string[] }[] };
+  edits: { blockId: string; kind: "spelling" | "grammar" | "clarity" | "simplify";
+           original: string;   // exact substring of the block's text
+           suggestion: string; reason: string }[] | null;            // null = Editor failed
+  issues: { kind: "contradiction" | "missing" | "kb_conflict"; severity: "low" | "medium" | "high";
+            description: string; blockIds: string[]; evidence: string[]; kbSources: string[] }[] | null;
+  structured: { schemaName: string; fields: Record<string, string | number | string[] | null> } | null;
+  report: { tldr: string; summary: string; keyPoints: string[] } | null;
+  score: { status: "complete"; before: number; afterEdits: number }   // 0–100
+       | { status: "incomplete"; failedAgents: string[] };              // a check failed: no number
+  failedAgents: string[];
+};
+```
+
+The TypeScript types live in `lib/orchestrator.ts` (`AnalyzeResult`, `StreamMessage`) and `lib/schemas.ts` (`AnalyzeRequest`). Reading the stream in the browser:
+
+```ts
+const res = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+let buffer = "";
+for (;;) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  const lines = (buffer += value).split("\n");
+  buffer = lines.pop()!;                       // keep a partial last line for the next chunk
+  for (const line of lines) if (line) onMessage(JSON.parse(line));
+}
+```
+
+A full run takes about 5–20 s on the free tiers. On Vercel the route allows up to 300 s (`maxDuration`).

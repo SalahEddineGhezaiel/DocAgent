@@ -21,6 +21,7 @@ Seen in Phase 2 runs (Consistency on gemini-3.1-flash-lite, no Verifier yet):
 | consistency (missing) | "No explicit owners for the tasks (form, posters)" | Owners are named: Lina sends the form [b6], Youssef does posters [b10] |
 | consistency (missing) | "Decisions not all listed / contradictory (budget 1 200 € vs 1 500 €)" | Duplicate of the contradiction issue, mislabeled as `missing` |
 | editor (clarity) | "1 200 €" → "1 500 €" in [b8] | A fact change, not a wording fix. Now also blocked in code by the Editor's number guard |
+| reporter (summary) | "The 20 Jan 2027 registration deadline is incompatible with the 2026 festival" | Invented: the festival date is not given, and the rules allow registration until Jan 2027. The Verifier must check summary claims too |
 
 ## Structured data (roughly)
 ```json

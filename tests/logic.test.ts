@@ -4,8 +4,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ingest } from "../lib/ingest.ts";
 import { findContradictions } from "../lib/agents/consistency.ts";
-import { qualityScore } from "../lib/agents/reporter.ts";
+import { qualityScore } from "../lib/score.ts";
 import { keepsFacts } from "../lib/agents/editor.ts";
+import { applyEdits } from "../lib/apply-edits.ts";
+
+test("applyEdits applies in order, skips edits whose text is gone, keeps $ literal", () => {
+  const e = (original: string, suggestion: string) =>
+    ({ blockId: "b1", kind: "spelling" as const, original, suggestion, reason: "" });
+  assert.equal(applyEdits("il accueilera 60 bénévoles", [e("accueilera", "accueillera")]), "il accueillera 60 bénévoles");
+  assert.equal(applyEdits("a b c", [e("a b", "x"), e("b c", "y")]), "x c"); // second overlaps the first: skipped
+  assert.equal(applyEdits("prix: 5", [e("5", "5 $& $1")]), "prix: 5 $& $1");
+});
 
 test("keepsFacts drops edits that change numbers or dates, keeps pure wording fixes", () => {
   const edit = (original: string, suggestion: string) =>
