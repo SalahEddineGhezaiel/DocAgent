@@ -5,6 +5,7 @@ import { embedQueries } from "../rag/embed.ts";
 import { knowledgeBaseWith, search, type Hit } from "../rag/store.ts";
 import type { EmbeddedChunk } from "../rag/chunk.ts";
 import {
+  canonicalNamesSchema,
   checklistSchema,
   factsSchema,
   kbGateSchema,
@@ -12,6 +13,7 @@ import {
   missingSchema,
   type Analysis,
   type Block,
+  type CanonicalPair,
   type DocType,
   type Fact,
   type Issue,
@@ -27,14 +29,20 @@ For each fact return:
 - normalizedValue: the same value in a canonical form, so equal values written differently compare equal: dates as YYYY-MM-DD (YYYY-MM or YYYY if partial), amounts as a plain number and ISO currency code ("1 250 €" and "1250 euros" → "1250 EUR"), counts as a plain number ("60"), durations as a number and English unit ("6 months"), anything else in lowercase as written
 - blockId: the block it comes from
 - singleValued: true if the attribute can only have one value at a time (age, date, deadline, amount, price, count, duration, place); false if it naturally has several values (skills, tools, languages, attendees, topics, tasks, items of a list). For a multi-valued attribute, return one fact per value.
-IMPORTANT: whenever two facts describe the same property of the same thing (even in different sections, even if the values differ), use exactly the same entity and attribute strings, so they can be compared.`;
+IMPORTANT: whenever two facts describe the same property of the same thing (even in different sections, even if the values differ), use exactly the same entity and attribute strings, so they can be compared.
+When a value is tied to a specific period (a year, a quarter, a season), put the period in the attribute (e.g. "nombre d'adhérents en 2025").`;
+
+const CANONICAL_SYSTEM = `You normalize the names of facts extracted from one document so they can be compared.
+You receive numbered (entity | attribute) pairs. Give each pair a canonical entity and a canonical attribute, short and lowercase, in the document's language.
+Pairs that name the same property of the same thing must get exactly the same canonical names, even if worded differently (e.g. "membres" and "nombre d'adhérents" of the same association).
+Never merge different things: different people, projects, sites, products, or different periods (a 2025 figure and a 2026 figure stay separate). When unsure, keep the pairs separate.`;
 
 const CHECKLIST_SYSTEM = `From a document's topics and section titles, infer what kind of document it is and list the fields a complete document of that kind is expected to contain (6 to 10 short field names, in English).`;
 
 const MISSING_SYSTEM = `You check a document against a checklist of expected fields. You receive the checklist and the document split into blocks, each prefixed with its id like [b1]; "##" marks a section heading (its content is in the blocks that follow) and "-" a list item.
 Search the whole document for EVERY checklist field and return one entry per field, in checklist order:
 - status "present": the document gives it, whatever the form or wording (a name at the end is a signature, a date in any format is a date, items listed under a heading count);
-- status "vague": it is mentioned but too imprecise to act on (e.g. "in two weeks" with no date or place);
+- status "vague": it is mentioned but too imprecise to act on (e.g. "in two weeks" with no date or place). A year or month alone is a vague date when a specific day is needed (e.g. an event or meeting dated only "2026");
 - status "absent": the document does not give it at all.
 For present and vague, give the blockId and the exact quote from that block. For absent, give the block where it would belong (or "") and an empty quote.
 Judge only whether information is there, never how a present field is written (e.g. a name without a first name). Values that are present but contradict each other are "present": another check handles contradictions.
@@ -127,6 +135,41 @@ export function contradictionGroups(facts: Fact[]): Fact[][] {
   return [...groups.values()]
     .filter((g) => g.every((f) => f.singleValued)) // one "multi" vote and it is treated as a list
     .filter((g) => g.some((a) => g.some((b) => a.blockId !== b.blockId && norm(a.normalizedValue) !== norm(b.normalizedValue))));
+}
+
+/** The distinct (entity, attribute) pairs, in first-seen order, as the canonicalization pass sees them. */
+export const namePairs = (facts: Fact[]) => [...new Map(facts.map((f) => [`${f.entity}|${f.attribute}`, f])).values()];
+
+/** Renames facts to the canonical names; pairs the model skipped or garbled keep their own names. */
+export function applyCanonicalNames(facts: Fact[], canonical: CanonicalPair[]): Fact[] {
+  const pairs = namePairs(facts);
+  const rename = new Map(
+    canonical
+      .filter((c) => pairs[c.index] && c.entity.trim() && c.attribute.trim())
+      .map((c) => [`${pairs[c.index].entity}|${pairs[c.index].attribute}`, c]),
+  );
+  return facts.map((f) => {
+    const c = rename.get(`${f.entity}|${f.attribute}`);
+    return c ? { ...f, entity: c.entity, attribute: c.attribute } : f;
+  });
+}
+
+// One LLM pass so "membres" and "nombre d'adhérents" of the same thing land in one contradiction group.
+async function canonicalizeNames(facts: Fact[], onModel: OnModel, note: (m: string) => void): Promise<Fact[]> {
+  const pairs = namePairs(facts);
+  if (pairs.length < 2) return facts;
+  try {
+    const output = await generateStructured(MODELS.consistency, "names", onModel, {
+      system: CANONICAL_SYSTEM,
+      prompt: pairs.map((p, i) => `${i}. ${p.entity} | ${p.attribute}`).join("\n"),
+      schema: canonicalNamesSchema,
+    });
+    return applyCanonicalNames(facts, output.pairs);
+  } catch {
+    // Not fatal: contradictions still work on the extractor's own names, just with fewer matches.
+    note("Attribute-name normalization failed; contradiction check used the raw names");
+    return facts;
+  }
 }
 
 export function findContradictions(facts: Fact[]): Issue[] {
@@ -336,7 +379,10 @@ export async function consistency(
     findMissing(blocks, analysis, outputLanguage, onModel),
     knowledgeBaseWith(extraKbDocs),
   ]);
-  const kbIssues = await checkAgainstKb(facts, kb, blocks, analysis, outputLanguage, onModel, note);
-  const kept = dropMissingCoveredByContradictions(missing, contradictionGroups(facts)).map((m) => m.issue);
-  return [...findContradictions(facts), ...kept, ...kbIssues];
+  const [named, kbIssues] = await Promise.all([
+    canonicalizeNames(facts, onModel, note),
+    checkAgainstKb(facts, kb, blocks, analysis, outputLanguage, onModel, note),
+  ]);
+  const kept = dropMissingCoveredByContradictions(missing, contradictionGroups(named)).map((m) => m.issue);
+  return [...findContradictions(named), ...kept, ...kbIssues];
 }

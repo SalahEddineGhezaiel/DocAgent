@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ingest } from "../lib/ingest.ts";
 import {
+  applyCanonicalNames,
   dropMissingCoveredByContradictions,
   findContradictions,
   sourcesAboveThreshold,
@@ -181,6 +182,27 @@ test("findContradictions compares normalized values: different = flagged, same v
   assert.equal(issues.length, 1);
   assert.deepEqual(issues[0].blockIds, ["b9", "b14"]);
   assert.match(issues[0].description, /1 200 € ≠ 1 500 €/); // shows the values as written
+});
+
+test("applyCanonicalNames merges differently-named attributes so the contradiction is found", () => {
+  const fact = (entity: string, attribute: string, value: string, blockId: string) =>
+    ({ entity, attribute, value, normalizedValue: value, blockId, singleValued: true });
+  const facts = [
+    fact("association", "membres fin 2026", "142", "b5"),
+    fact("association", "nombre d'adhérents au 31 décembre 2026", "158", "b12"),
+    fact("association", "nombre d'adhérents en 2025", "120", "b12"),
+  ];
+  assert.equal(findContradictions(facts).length, 0); // raw names: no common group
+  const named = applyCanonicalNames(facts, [
+    { index: 0, entity: "association", attribute: "nombre d'adhérents en 2026" },
+    { index: 1, entity: "association", attribute: "nombre d'adhérents en 2026" },
+    { index: 2, entity: "association", attribute: "nombre d'adhérents en 2025" },
+    { index: 9, entity: "x", attribute: "y" }, // unknown index: ignored
+  ]);
+  const issues = findContradictions(named);
+  assert.equal(issues.length, 1);
+  assert.deepEqual(issues[0].blockIds, ["b5", "b12"]);
+  assert.match(issues[0].description, /142 ≠ 158/);
 });
 
 test("toMissingItems keeps vague/absent checklist fields only, and only grounded 'vague' claims", () => {

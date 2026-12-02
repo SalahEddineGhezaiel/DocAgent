@@ -90,6 +90,11 @@ export const kbJudgeSchema = z.object({
   ),
 });
 
+export const canonicalNamesSchema = z.object({
+  pairs: z.array(z.object({ index: z.number().int(), entity: z.string(), attribute: z.string() })),
+});
+export type CanonicalPair = z.infer<typeof canonicalNamesSchema>["pairs"][number];
+
 export const kbGateSchema = z.object({
   sources: z.array(
     z.object({
