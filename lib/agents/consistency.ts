@@ -15,6 +15,7 @@ import {
   type DocType,
   type Fact,
   type Issue,
+  type MissingCheck,
 } from "../schemas.ts";
 
 const FACTS_SYSTEM = `You extract facts from a document split into blocks, each prefixed with its id like [b1].
@@ -23,18 +24,21 @@ For each fact return:
 - entity: the thing described, a short lowercase name in the document's language (e.g. "stand d'accueil", "festival")
 - attribute: the property, a short lowercase name in the document's language (e.g. "budget", "date", "nombre de bénévoles")
 - value: the value as written in the text
+- normalizedValue: the same value in a canonical form, so equal values written differently compare equal: dates as YYYY-MM-DD (YYYY-MM or YYYY if partial), amounts as a plain number and ISO currency code ("1 250 €" and "1250 euros" → "1250 EUR"), counts as a plain number ("60"), durations as a number and English unit ("6 months"), anything else in lowercase as written
 - blockId: the block it comes from
 - singleValued: true if the attribute can only have one value at a time (age, date, deadline, amount, price, count, duration, place); false if it naturally has several values (skills, tools, languages, attendees, topics, tasks, items of a list). For a multi-valued attribute, return one fact per value.
 IMPORTANT: whenever two facts describe the same property of the same thing (even in different sections, even if the values differ), use exactly the same entity and attribute strings, so they can be compared.`;
 
 const CHECKLIST_SYSTEM = `From a document's topics and section titles, infer what kind of document it is and list the fields a complete document of that kind is expected to contain (6 to 10 short field names, in English).`;
 
-const MISSING_SYSTEM = `You check a document for missing information. You receive a checklist of expected fields and the document split into blocks, each prefixed with its id like [b1].
-Report:
-- each checklist field that is absent, or too vague to act on (e.g. "in two weeks" with no date or place);
-- essential information the document's own subject obviously needs but omits (e.g. an event with no date).
-Never report information that is present and precise. For each item give a short description, a severity, and the ids of the blocks where it would belong (may be empty).
-Write the descriptions in the output language.`;
+const MISSING_SYSTEM = `You check a document against a checklist of expected fields. You receive the checklist and the document split into blocks, each prefixed with its id like [b1]; "##" marks a section heading (its content is in the blocks that follow) and "-" a list item.
+Search the whole document for EVERY checklist field and return one entry per field, in checklist order:
+- status "present": the document gives it, whatever the form or wording (a name at the end is a signature, a date in any format is a date, items listed under a heading count);
+- status "vague": it is mentioned but too imprecise to act on (e.g. "in two weeks" with no date or place);
+- status "absent": the document does not give it at all.
+For present and vague, give the blockId and the exact quote from that block. For absent, give the block where it would belong (or "") and an empty quote.
+Judge only whether information is there, never how a present field is written (e.g. a name without a first name). Values that are present but contradict each other are "present": another check handles contradictions.
+For vague and absent, write a one-sentence description in the output language and a severity; for present, leave the description empty.`;
 
 const KB_SYSTEM = `You check facts from a document against reference documents (rules, policies, the knowledge base).
 You receive reference excerpts labeled [kb:id], then numbered facts, each with the ids of the excerpts retrieved for it.
@@ -109,9 +113,8 @@ export const CHECKLISTS: Record<Exclude<DocType, "other">, string[]> = {
   email: ["subject", "greeting", "clear request or purpose", "signature or sender name"],
 };
 
-// Fields the missing-info check must not ask for: an email's recipient and send date live in its headers.
-const NOT_EXPECTED: Partial<Record<DocType, string[]>> = { email: ["recipient", "send date"] };
-// Short correspondence: a missing detail is a minor problem, never a high-severity one.
+// Only checklist fields can be reported missing, so the email checklist leaves out recipient and send date
+// (they live in the headers). Short correspondence: a missing detail is a minor problem, never a high-severity one.
 const LOW_SEVERITY_MISSING = new Set<DocType>(["letter", "email"]);
 
 const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
@@ -119,12 +122,15 @@ const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, ""
 // Step 2: same single-valued entity+attribute with different values in different blocks = contradiction.
 // Pure code, no LLM. Multi-valued attributes (tools, skills, attendees…) are lists, never contradictions,
 // and values listed together in one block are never a contradiction either.
-export function findContradictions(facts: Fact[]): Issue[] {
+export function contradictionGroups(facts: Fact[]): Fact[][] {
   const groups = Map.groupBy(facts, (f) => `${norm(f.entity)}|${norm(f.attribute)}`);
   return [...groups.values()]
     .filter((g) => g.every((f) => f.singleValued)) // one "multi" vote and it is treated as a list
-    .filter((g) => g.some((a) => g.some((b) => a.blockId !== b.blockId && norm(a.value) !== norm(b.value))))
-    .map((g) => ({
+    .filter((g) => g.some((a) => g.some((b) => a.blockId !== b.blockId && norm(a.normalizedValue) !== norm(b.normalizedValue))));
+}
+
+export function findContradictions(facts: Fact[]): Issue[] {
+  return contradictionGroups(facts).map((g) => ({
       kind: "contradiction",
       severity: "high",
       description: `${g[0].entity} — ${g[0].attribute}: ${[...new Set(g.map((f) => f.value))].join(" ≠ ")}`,
@@ -144,7 +150,31 @@ async function extractFacts(blocks: Block[], onModel: OnModel): Promise<Fact[]> 
   return output.facts.filter((f) => ids.has(f.blockId));
 }
 
-async function findMissing(blocks: Block[], analysis: Analysis, outputLanguage: string, onModel: OnModel): Promise<Issue[]> {
+type MissingItem = { issue: Issue; entity: string; attribute: string };
+
+// Loose name match: "durée" ~ "durée du stage", spaces and case ignored.
+const sameName = (a: string, b: string) => {
+  const [x, y] = [norm(a), norm(b)];
+  return Boolean(x && y && (x.includes(y) || y.includes(x)));
+};
+
+/**
+ * A "missing" finding about something that is actually present twice with different values is a
+ * restatement of the contradiction: drop it when it names the same entity and attribute, or when it
+ * points at every block of the contradiction.
+ */
+export function dropMissingCoveredByContradictions(missing: MissingItem[], groups: Fact[][]): MissingItem[] {
+  return missing.filter(
+    (m) =>
+      !groups.some((g) => {
+        const blocks = new Set(g.map((f) => f.blockId));
+        const coversBlocks = blocks.size >= 2 && [...blocks].every((b) => m.issue.blockIds.includes(b));
+        return coversBlocks || (sameName(m.entity, g[0].entity) && sameName(m.attribute, g[0].attribute));
+      }),
+  );
+}
+
+async function findMissing(blocks: Block[], analysis: Analysis, outputLanguage: string, onModel: OnModel): Promise<MissingItem[]> {
   const checklist =
     analysis.docType === "other"
       ? (
@@ -156,24 +186,38 @@ async function findMissing(blocks: Block[], analysis: Analysis, outputLanguage: 
         ).fields
       : CHECKLISTS[analysis.docType];
 
-  const notExpected = NOT_EXPECTED[analysis.docType];
   const output = await generateStructured(MODELS.consistency, "missing", onModel, {
     system: MISSING_SYSTEM,
     prompt:
-      `Output language: ${outputLanguage}\nExpected fields: ${checklist.join("; ")}\n` +
-      (notExpected ? `Never report these, they are not part of this kind of document: ${notExpected.join("; ")}\n` : "") +
-      `\n${formatBlocks(blocks)}`,
+      `Output language: ${outputLanguage}\nChecklist:\n${checklist.map((f) => `- ${f}`).join("\n")}\n\n` +
+      formatBlocks(blocks),
     schema: missingSchema,
   });
-  const ids = new Set(blocks.map((b) => b.id));
-  return output.missing.map((m) => ({
-    kind: "missing",
-    severity: LOW_SEVERITY_MISSING.has(analysis.docType) ? "low" : m.severity,
-    description: m.description,
-    blockIds: m.blockIds.filter((id) => ids.has(id)),
-    evidence: [],
-    kbSources: [],
-  }));
+  return toMissingItems(output.fields, checklist, blocks, LOW_SEVERITY_MISSING.has(analysis.docType));
+}
+
+/**
+ * Keeps the checklist fields the model found vague or absent. Guards: a field outside the checklist is
+ * dropped (no speculative extras), and a "vague" claim must quote text that really is in its block.
+ */
+export function toMissingItems(checks: MissingCheck[], checklist: string[], blocks: Block[], lowSeverity: boolean): MissingItem[] {
+  const wanted = new Set(checklist.map(norm));
+  const text = new Map(blocks.map((b) => [b.id, b.text]));
+  return checks
+    .filter((c) => wanted.has(norm(c.field)) && c.status !== "present")
+    .filter((c) => c.status === "absent" || (c.quote && text.get(c.blockId)?.includes(c.quote)))
+    .map((c) => ({
+      entity: c.entity,
+      attribute: c.attribute,
+      issue: {
+        kind: "missing",
+        severity: lowSeverity ? "low" : c.severity,
+        description: c.description,
+        blockIds: text.has(c.blockId) ? [c.blockId] : [],
+        evidence: c.status === "vague" ? [`[${c.blockId}] ${c.quote}`] : [],
+        kbSources: [],
+      },
+    }));
 }
 
 type KbFinding = z.infer<typeof kbJudgeSchema>["findings"][number];
@@ -293,5 +337,6 @@ export async function consistency(
     knowledgeBaseWith(extraKbDocs),
   ]);
   const kbIssues = await checkAgainstKb(facts, kb, blocks, analysis, outputLanguage, onModel, note);
-  return [...findContradictions(facts), ...missing, ...kbIssues];
+  const kept = dropMissingCoveredByContradictions(missing, contradictionGroups(facts)).map((m) => m.issue);
+  return [...findContradictions(facts), ...kept, ...kbIssues];
 }

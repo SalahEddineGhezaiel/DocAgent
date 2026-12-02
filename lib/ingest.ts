@@ -30,4 +30,6 @@ export function ingest(markdown: string): Block[] {
   return blocks;
 }
 
-export const formatBlocks = (blocks: Block[]) => blocks.map((b) => `[${b.id}] ${b.text}`).join("\n");
+// Headings ("## ") and list items ("- ") are marked so models don't read a heading as an empty section.
+const MARKER: Record<Block["type"], string> = { heading: "## ", list_item: "- ", paragraph: "" };
+export const formatBlocks = (blocks: Block[]) => blocks.map((b) => `[${b.id}] ${MARKER[b.type]}${b.text}`).join("\n");

@@ -3,7 +3,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ingest } from "../lib/ingest.ts";
-import { findContradictions, sourcesAboveThreshold, toKbIssues } from "../lib/agents/consistency.ts";
+import {
+  dropMissingCoveredByContradictions,
+  findContradictions,
+  sourcesAboveThreshold,
+  toKbIssues,
+  toMissingItems,
+} from "../lib/agents/consistency.ts";
 import { scoreEval } from "../lib/eval.ts";
 
 test("sourcesAboveThreshold keeps the best score per source and the sources that reach the threshold", () => {
@@ -114,7 +120,7 @@ test("search ranks by cosine similarity and rejects a dimension mismatch", () =>
 });
 
 test("toKbIssues keeps only grounded findings with citations, once each", () => {
-  const facts = [{ entity: "inscriptions", attribute: "date limite", value: "20 janvier 2027", blockId: "b6", singleValued: true }];
+  const facts = [{ entity: "inscriptions", attribute: "date limite", value: "20 janvier 2027", normalizedValue: "2027-01-20", blockId: "b6", singleValued: true }];
   const hits = [[{ id: "reglement#1", source: "reglement", text: "Title > Article 1\n\nJusqu'au 15 janvier.", embedding: [], score: 0.8 }]];
   const finding = { factIndex: 0, kind: "kb_conflict" as const, severity: "high" as const, description: "20 > 15", kbIds: ["kb:reglement#1"] };
   const issues = toKbIssues(
@@ -161,20 +167,74 @@ test("ingest splits the fixture into headings, paragraphs and list items with id
   );
 });
 
-test("findContradictions flags differing values and ignores formatting differences", () => {
+test("findContradictions compares normalized values: different = flagged, same value in another format = not", () => {
+  const fact = (entity: string, attribute: string, value: string, normalizedValue: string, blockId: string) =>
+    ({ entity, attribute, value, normalizedValue, blockId, singleValued: true });
   const issues = findContradictions([
-    { entity: "Stand d'accueil", attribute: "budget", value: "1 200 €", blockId: "b9", singleValued: true },
-    { entity: "stand d'accueil", attribute: "Budget", value: "1 500 €", blockId: "b14", singleValued: true },
-    { entity: "festival", attribute: "bénévoles", value: "60", blockId: "b5", singleValued: true },
-    { entity: "festival", attribute: "bénévoles", value: " 60 ", blockId: "b6", singleValued: true },
+    fact("Stand d'accueil", "budget", "1 200 €", "1200 EUR", "b9"),
+    fact("stand d'accueil", "Budget", "1 500 €", "1500 EUR", "b14"),
+    fact("appartement", "loyer", "1 250 €", "1250 EUR", "b4"),
+    fact("appartement", "loyer", "1250 euros", "1250 eur", "b6"),
+    fact("bail", "date de signature", "15 mars 2027", "2027-03-15", "b5"),
+    fact("bail", "date de signature", "15/03/2027", "2027-03-15", "b6"),
   ]);
   assert.equal(issues.length, 1);
   assert.deepEqual(issues[0].blockIds, ["b9", "b14"]);
+  assert.match(issues[0].description, /1 200 € ≠ 1 500 €/); // shows the values as written
+});
+
+test("toMissingItems keeps vague/absent checklist fields only, and only grounded 'vague' claims", () => {
+  const blocks = [
+    { id: "b1", type: "paragraph" as const, text: "La prochaine réunion aura lieu dans deux semaines." },
+    { id: "b2", type: "paragraph" as const, text: "Cordialement, Sophie Bernard" },
+  ];
+  const check = (field: string, status: "present" | "vague" | "absent", blockId = "", quote = "") => ({
+    field, status, blockId, quote, entity: "x", attribute: field, description: field, severity: "high" as const,
+  });
+  const items = toMissingItems(
+    [
+      check("Next meeting date and place", "vague", "b1", "dans deux semaines"), // grounded: kept, with evidence
+      check("meeting date", "absent"), // kept
+      check("signature", "present", "b2", "Sophie Bernard"), // present: dropped
+      check("deadline for each action item", "vague", "b1", "avant le 15 mars"), // quote not in the block: dropped
+      check("sender phone number", "absent"), // not in the checklist: dropped
+    ],
+    ["meeting date", "signature", "deadline for each action item", "next meeting date and place"],
+    blocks,
+    true, // letters/emails: severity capped at low
+  );
+  assert.deepEqual(items.map((m) => m.attribute), ["Next meeting date and place", "meeting date"]);
+  assert.deepEqual(items[0].issue.evidence, ["[b1] dans deux semaines"]);
+  assert.ok(items.every((m) => m.issue.severity === "low"));
+});
+
+test("dropMissingCoveredByContradictions drops restatements of a contradiction, keeps other missing info", () => {
+  const groups = [
+    [
+      { entity: "stage", attribute: "durée", value: "6 mois", normalizedValue: "6 months", blockId: "b3", singleValued: true },
+      { entity: "stage", attribute: "durée", value: "4 mois", normalizedValue: "4 months", blockId: "b5", singleValued: true },
+    ],
+  ];
+  const missing = (entity: string, attribute: string, blockIds: string[]) => ({
+    entity,
+    attribute,
+    issue: { kind: "missing" as const, severity: "low" as const, description: entity, blockIds, evidence: [], kbSources: [] },
+  });
+  const kept = dropMissingCoveredByContradictions(
+    [
+      missing("stage", "durée du stage", []), // same subject, longer name
+      missing("candidature", "cohérence", ["b3", "b5"]), // other names, but points at both contradicting blocks
+      missing("stage", "date de début", ["b3"]), // different attribute: keep
+      missing("candidate", "téléphone", []), // unrelated: keep
+    ],
+    groups,
+  );
+  assert.deepEqual(kept.map((m) => m.attribute), ["date de début", "téléphone"]);
 });
 
 test("findContradictions never flags multi-valued attributes or values listed in one block", () => {
   const fact = (attribute: string, value: string, blockId: string, singleValued: boolean) =>
-    ({ entity: "inès", attribute, value, blockId, singleValued });
+    ({ entity: "inès", attribute, value, normalizedValue: value, blockId, singleValued });
   assert.deepEqual(
     findContradictions([
       // tools across blocks: a list, not a conflict

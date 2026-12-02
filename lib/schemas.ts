@@ -57,6 +57,9 @@ export const factSchema = z.object({
   entity: z.string(),
   attribute: z.string(),
   value: z.string(),
+  normalizedValue: z
+    .string()
+    .describe("canonical form for comparison: dates YYYY-MM-DD, amounts '1250 EUR', counts '60', durations '6 months'"),
   blockId: z.string(),
   singleValued: z
     .boolean()
@@ -106,14 +109,20 @@ export type EvalJudgement = z.infer<typeof evalJudgeSchema>;
 
 export const checklistSchema = z.object({ fields: z.array(z.string()) });
 export const missingSchema = z.object({
-  missing: z.array(
+  fields: z.array(
     z.object({
-      description: z.string(),
+      field: z.string().describe("the checklist field, copied exactly"),
+      status: z.enum(["present", "vague", "absent"]),
+      blockId: z.string().describe("present/vague: the block that contains it; absent: where it would belong, or empty"),
+      quote: z.string().describe("present/vague: the exact text from that block; absent: empty"),
+      entity: z.string().describe("what the field is about, short lowercase, in the document's language"),
+      attribute: z.string().describe("the property, short lowercase, in the document's language"),
+      description: z.string().describe("vague/absent: what is missing, one sentence; present: empty"),
       severity,
-      blockIds: z.array(z.string()).describe("blocks where this info would belong; may be empty"),
     }),
   ),
 });
+export type MissingCheck = z.infer<typeof missingSchema>["fields"][number];
 
 const fieldValue = z.union([z.string(), z.number(), z.array(z.string()), z.null()]);
 // Provider JSON schemas handle arrays better than open records, so the model returns key/value pairs.
