@@ -12,6 +12,30 @@ import {
 } from "../lib/agents/consistency.ts";
 import { parseAskQuestions, scoreEval } from "../lib/eval.ts";
 import { toAskResult } from "../lib/ask.ts";
+import { embedWithCache, embeddingStats, resetEmbeddingStats } from "../lib/rag/embed.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+test("embedWithCache embeds only uncached texts, once each, and reuses the disk cache", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "embed-cache-"));
+  const sent: string[][] = [];
+  const fake = async (texts: string[]) => (sent.push(texts), texts.map((t) => [t.length, 1]));
+  const unique = `test-${Date.now()}-`; // texts no earlier test run has cached in memory
+  try {
+    resetEmbeddingStats();
+    const first = await embedWithCache([`${unique}a`, `${unique}bb`, `${unique}a`], "RETRIEVAL_DOCUMENT", fake, dir);
+    assert.deepEqual(sent, [[`${unique}a`, `${unique}bb`]]); // one batched call, duplicate sent once
+    assert.deepEqual(first[0], first[2]);
+    await embedWithCache([`${unique}bb`, `${unique}ccc`], "RETRIEVAL_DOCUMENT", fake, dir);
+    assert.deepEqual(sent[1], [`${unique}ccc`]); // only the new text
+    await embedWithCache([`${unique}ccc`], "RETRIEVAL_QUERY", fake, dir);
+    assert.deepEqual(sent[2], [`${unique}ccc`]); // another task type is another embedding
+    assert.deepEqual(embeddingStats, { texts: 4, calls: 3, cacheHits: 1 }); // only "bb" came from the cache
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("toAskResult keeps only cited sentences; an answer with no valid citation is 'not found'", () => {
   const hit = (id: string, source: string, text: string) => ({ id, source, text, embedding: [], score: 0.8 });

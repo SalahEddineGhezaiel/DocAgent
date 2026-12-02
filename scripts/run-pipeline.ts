@@ -1,6 +1,7 @@
 // Usage: npm run pipeline -- [path/to/doc.md]   (defaults to fixtures/doc-festival.md)
 import { readFile } from "node:fs/promises";
 import { runPipeline } from "../lib/orchestrator.ts";
+import { formatEmbeddingStats } from "../lib/rag/embed.ts";
 
 const file = process.argv[2] ?? "fixtures/doc-festival.md";
 const text = await readFile(file, "utf8");
@@ -28,3 +29,4 @@ section("Structured data", result.structured);
 section("Report", result.report);
 section("Score", result.score);
 if (result.failedAgents.length) console.log(`\nFAILED AGENTS: ${result.failedAgents.join(", ")}`);
+console.log(`\n${formatEmbeddingStats()}`);

@@ -37,6 +37,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# embedding cache (lib/rag/embed.ts)
+/.cache/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

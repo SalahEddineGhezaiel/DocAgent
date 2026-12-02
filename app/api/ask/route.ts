@@ -1,5 +1,6 @@
 import { ask } from "@/lib/ask";
 import { askRequestSchema } from "@/lib/schemas";
+import { formatEmbeddingStats } from "@/lib/rag/embed";
 
 export const maxDuration = 120;
 
@@ -13,7 +14,9 @@ export async function POST(req: Request) {
     );
   }
   try {
-    return Response.json(await ask(body.data));
+    const result = await ask(body.data);
+    console.info(`[ask] ${formatEmbeddingStats()} (totals for this server instance)`);
+    return Response.json(result);
   } catch (e) {
     return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 502 });
   }

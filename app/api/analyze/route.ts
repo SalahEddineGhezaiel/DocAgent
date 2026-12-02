@@ -1,5 +1,6 @@
 import { runPipeline, type StreamMessage } from "@/lib/orchestrator";
 import { analyzeRequestSchema } from "@/lib/schemas";
+import { formatEmbeddingStats } from "@/lib/rag/embed";
 
 export const maxDuration = 300;
 
@@ -19,6 +20,7 @@ export async function POST(req: Request) {
       try {
         const result = await runPipeline(text, (e) => send({ type: "progress", ...e }), options);
         send({ type: "result", result });
+        console.info(`[analyze] ${formatEmbeddingStats()} (totals for this server instance)`);
       } catch (e) {
         send({ type: "error", error: e instanceof Error ? e.message : String(e) });
       }

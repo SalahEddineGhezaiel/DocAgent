@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
 import { runPipeline, type ProgressEvent } from "../lib/orchestrator.ts";
 import { ask, type AskResult } from "../lib/ask.ts";
+import { formatEmbeddingStats, resetEmbeddingStats } from "../lib/rag/embed.ts";
 import { findingsOf, formatAnswer, judge, judgeAsk, parseAskQuestions, scoreEval, type EvalScore } from "../lib/eval.ts";
 
 // Fixtures run strictly one after another, with a pause so free-tier per-minute quotas can refill.
@@ -79,6 +80,8 @@ for (const [i, file] of files.entries()) {
     if (!v.correct) console.log(`  ASK ✗     ${cases[j].question} → ${shown} (${v.reason})`);
   });
   for (const n of notes) console.log(`  note      ${n}`);
+  console.log(`  ${formatEmbeddingStats()}`);
+  resetEmbeddingStats();
   if (result.failedAgents.length) console.log(`  FAILED AGENTS: ${result.failedAgents.join(", ")}`);
 }
 
