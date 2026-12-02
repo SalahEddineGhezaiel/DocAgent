@@ -24,6 +24,7 @@ For each fact return:
 - attribute: the property, a short lowercase name in the document's language (e.g. "budget", "date", "nombre de bénévoles")
 - value: the value as written in the text
 - blockId: the block it comes from
+- singleValued: true if the attribute can only have one value at a time (age, date, deadline, amount, price, count, duration, place); false if it naturally has several values (skills, tools, languages, attendees, topics, tasks, items of a list). For a multi-valued attribute, return one fact per value.
 IMPORTANT: whenever two facts describe the same property of the same thing (even in different sections, even if the values differ), use exactly the same entity and attribute strings, so they can be compared.`;
 
 const CHECKLIST_SYSTEM = `From a document's topics and section titles, infer what kind of document it is and list the fields a complete document of that kind is expected to contain (6 to 10 short field names, in English).`;
@@ -115,11 +116,14 @@ const LOW_SEVERITY_MISSING = new Set<DocType>(["letter", "email"]);
 
 const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
 
-// Step 2: same entity+attribute with different values = contradiction. Pure code, no LLM.
+// Step 2: same single-valued entity+attribute with different values in different blocks = contradiction.
+// Pure code, no LLM. Multi-valued attributes (tools, skills, attendees…) are lists, never contradictions,
+// and values listed together in one block are never a contradiction either.
 export function findContradictions(facts: Fact[]): Issue[] {
   const groups = Map.groupBy(facts, (f) => `${norm(f.entity)}|${norm(f.attribute)}`);
   return [...groups.values()]
-    .filter((g) => new Set(g.map((f) => norm(f.value))).size > 1)
+    .filter((g) => g.every((f) => f.singleValued)) // one "multi" vote and it is treated as a list
+    .filter((g) => g.some((a) => g.some((b) => a.blockId !== b.blockId && norm(a.value) !== norm(b.value))))
     .map((g) => ({
       kind: "contradiction",
       severity: "high",

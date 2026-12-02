@@ -114,7 +114,7 @@ test("search ranks by cosine similarity and rejects a dimension mismatch", () =>
 });
 
 test("toKbIssues keeps only grounded findings with citations, once each", () => {
-  const facts = [{ entity: "inscriptions", attribute: "date limite", value: "20 janvier 2027", blockId: "b6" }];
+  const facts = [{ entity: "inscriptions", attribute: "date limite", value: "20 janvier 2027", blockId: "b6", singleValued: true }];
   const hits = [[{ id: "reglement#1", source: "reglement", text: "Title > Article 1\n\nJusqu'au 15 janvier.", embedding: [], score: 0.8 }]];
   const finding = { factIndex: 0, kind: "kb_conflict" as const, severity: "high" as const, description: "20 > 15", kbIds: ["kb:reglement#1"] };
   const issues = toKbIssues(
@@ -163,13 +163,37 @@ test("ingest splits the fixture into headings, paragraphs and list items with id
 
 test("findContradictions flags differing values and ignores formatting differences", () => {
   const issues = findContradictions([
-    { entity: "Stand d'accueil", attribute: "budget", value: "1 200 €", blockId: "b9" },
-    { entity: "stand d'accueil", attribute: "Budget", value: "1 500 €", blockId: "b14" },
-    { entity: "festival", attribute: "bénévoles", value: "60", blockId: "b5" },
-    { entity: "festival", attribute: "bénévoles", value: " 60 ", blockId: "b6" },
+    { entity: "Stand d'accueil", attribute: "budget", value: "1 200 €", blockId: "b9", singleValued: true },
+    { entity: "stand d'accueil", attribute: "Budget", value: "1 500 €", blockId: "b14", singleValued: true },
+    { entity: "festival", attribute: "bénévoles", value: "60", blockId: "b5", singleValued: true },
+    { entity: "festival", attribute: "bénévoles", value: " 60 ", blockId: "b6", singleValued: true },
   ]);
   assert.equal(issues.length, 1);
   assert.deepEqual(issues[0].blockIds, ["b9", "b14"]);
+});
+
+test("findContradictions never flags multi-valued attributes or values listed in one block", () => {
+  const fact = (attribute: string, value: string, blockId: string, singleValued: boolean) =>
+    ({ entity: "inès", attribute, value, blockId, singleValued });
+  assert.deepEqual(
+    findContradictions([
+      // tools across blocks: a list, not a conflict
+      fact("outil", "Python", "b4", false),
+      fact("outil", "Pandas", "b4", false),
+      fact("outil", "SQL", "b5", false),
+      // the model voted "multi" once: treated as a list
+      fact("langue", "français", "b4", true),
+      fact("langue", "anglais", "b6", false),
+      // two values in the same block (e.g. "6 or 4 months"): not a contradiction
+      fact("durée", "6 mois", "b3", true),
+      fact("durée", "4 mois", "b3", true),
+    ]),
+    [],
+  );
+  // the same single-valued attribute in another block with another value is one
+  const issues = findContradictions([fact("durée de stage", "6 mois", "b3", true), fact("durée de stage", "4 mois", "b6", true)]);
+  assert.equal(issues.length, 1);
+  assert.deepEqual(issues[0].blockIds, ["b3", "b6"]);
 });
 
 test("qualityScore weights severities, counts edits as low, floors at 0", () => {

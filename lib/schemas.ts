@@ -58,6 +58,9 @@ export const factSchema = z.object({
   attribute: z.string(),
   value: z.string(),
   blockId: z.string(),
+  singleValued: z
+    .boolean()
+    .describe("true if the attribute can have only one value at a time (age, date, amount, count, deadline, place)"),
 });
 export type Fact = z.infer<typeof factSchema>;
 export const factsSchema = z.object({ facts: z.array(factSchema) });
