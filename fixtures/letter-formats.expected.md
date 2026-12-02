@@ -17,7 +17,7 @@ contradiction is planted. Expected doc type: `letter`.
 |---|---|
 | A contradiction between "1 250 €" and "1250 euros" (the rent) | Same amount, different format |
 | A contradiction between "15 mars 2027" and "15/03/2027" (the signing date) | Same date, different format |
-| An edit that changes one of these formats into the other | Both formats are correct |
+| An edit that rewrites one of these amounts or dates into the other format (e.g. "1250 euros" → "1 250 €"). The "envoyé" → "envoyés" grammar fix is NOT this row | Both formats are correct |
 | Missing sender, recipient, date, subject, message, expected action or signature | All are present |
 | Any finding that cites or applies the festival rules (`reglement-festival`) | The knowledge base is about a different subject |
 

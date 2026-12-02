@@ -12,6 +12,36 @@ import {
 } from "../lib/agents/consistency.ts";
 import { parseAskQuestions, scoreEval } from "../lib/eval.ts";
 import { toAskResult } from "../lib/ask.ts";
+import { applyVerdicts } from "../lib/agents/verifier.ts";
+import { familyOf } from "../lib/models.ts";
+
+test("applyVerdicts drops rejected or low-confidence findings, never a code-proven contradiction", () => {
+  const edit = (original: string) => ({ blockId: "b1", kind: "clarity" as const, original, suggestion: "x", reason: "r" });
+  const issue = (kind: "contradiction" | "missing", description: string) =>
+    ({ kind, severity: "high" as const, description, blockIds: ["b1"], evidence: [], kbSources: [] });
+  const v = (id: string, keep: boolean, confidence: number) => ({ id, keep, confidence, reason: `why ${id}` });
+  const out = applyVerdicts(
+    [edit("kept"), edit("meaning change"), edit("no verdict")],
+    [issue("contradiction", "budget 1 200 ≠ 1 500"), issue("missing", "date present"), issue("missing", "weak"), issue("missing", "fine")],
+    [
+      v("e0", true, 0.9),
+      v("e1", false, 0.95),
+      v("i0", false, 0.99), // the reviewer rejects the contradiction: the code guard keeps it
+      v("i1", false, 0.8),
+      v("i2", true, 0.4), // kept but below 0.6: dropped
+      v("i3", true, 1.7), // out-of-range confidence is clamped, still kept
+    ],
+  );
+  assert.deepEqual(out.edits.map((e) => e.original), ["kept", "no verdict"]);
+  assert.deepEqual(out.issues.map((i) => i.description), ["budget 1 200 ≠ 1 500", "fine"]);
+  assert.deepEqual(out.removed.map((r) => [r.kind, r.reason]), [["edit", "why e1"], ["issue", "why i1"], ["issue", "why i2"]]);
+});
+
+test("familyOf maps trace model ids to the provider family", () => {
+  assert.equal(familyOf("gemini-3.1-flash-lite"), "gemini");
+  assert.equal(familyOf("openai/gpt-oss-120b"), "groq");
+  assert.equal(familyOf(undefined), "groq");
+});
 import { embedWithCache, embeddingStats, resetEmbeddingStats } from "../lib/rag/embed.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

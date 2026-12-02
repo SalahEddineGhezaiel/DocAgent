@@ -4,11 +4,12 @@ import { editor } from "./agents/editor.ts";
 import { consistency } from "./agents/consistency.ts";
 import { structurer } from "./agents/structurer.ts";
 import { reporter } from "./agents/reporter.ts";
+import { verifyFindings, verifySummary } from "./agents/verifier.ts";
 import { qualityScore } from "./score.ts";
-import type { AnalyzeOptions, Analysis, Block, Edit, Issue, Report, Score, Structured } from "./schemas.ts";
-import type { ModelUse, OnModel } from "./models.ts";
+import type { AnalyzeOptions, Analysis, Block, Edit, Issue, RemovedFinding, Report, Score, Structured } from "./schemas.ts";
+import { familyOf, type ModelUse, type OnModel } from "./models.ts";
 
-export type AgentName = "analyst" | "editor" | "consistency" | "structurer" | "reporter";
+export type AgentName = "analyst" | "editor" | "consistency" | "structurer" | "verifier" | "reporter";
 export type ProgressEvent = {
   agent: AgentName;
   status: "running" | "done" | "failed";
@@ -29,6 +30,8 @@ export type AnalyzeResult = {
   report: Report | null;
   score: Score;
   failedAgents: AgentName[];
+  /** What the Verifier removed (findings and summary claims), for the UI's "removed" list. */
+  removed: RemovedFinding[];
 };
 
 /** One line of the /api/analyze NDJSON stream. */
@@ -50,7 +53,7 @@ export async function runPipeline(
     count: (r: T) => number,
   ): Promise<T> {
     const start = Date.now();
-    const models: ModelUse[] = [];
+    const models: ModelUse[] = (modelsUsed[agent] = []);
     const notes: string[] = [];
     const extra = () => ({ ...(models.length > 0 && { models: [...models] }), ...(notes.length > 0 && { notes: [...notes] }) });
     onEvent({ agent, status: "running" });
@@ -72,6 +75,10 @@ export async function runPipeline(
       throw e;
     }
   }
+  const modelsUsed: Partial<Record<AgentName, ModelUse[]>> = {};
+  // The model that answered a step, from the trace: the Verifier uses it to pick the other family.
+  const answeredBy = (agent: AgentName, stepName: string) =>
+    modelsUsed[agent]?.filter((m) => m.step === stepName && !m.error).at(-1)?.model;
   const valueOrNull = <T>(r: PromiseSettledResult<T>) => (r.status === "fulfilled" ? r.value : null);
 
   const blocks = ingest(text);
@@ -81,7 +88,7 @@ export async function runPipeline(
   const analysis = await step("analyst", (onModel) => analyst(blocks, onModel), (a) => a.sections.length);
   const lang = options.language || analysis.language;
 
-  const [edits, issues, structured] = await Promise.allSettled([
+  const [rawEdits, rawIssues, structured] = await Promise.allSettled([
     step("editor", (onModel) => editor(blocks, analysis, lang, onModel), (r) => r.length),
     step(
       "consistency",
@@ -92,11 +99,34 @@ export async function runPipeline(
   ]).then((rs) => [valueOrNull(rs[0]), valueOrNull(rs[1]), valueOrNull(rs[2])] as const);
 
   const failedAgents: AgentName[] = [];
-  if (!edits) failedAgents.push("editor");
-  if (!issues) failedAgents.push("consistency");
+  if (!rawEdits) failedAgents.push("editor");
+  if (!rawIssues) failedAgents.push("consistency");
   if (!structured) failedAgents.push("structurer");
 
-  // The score is built only from Editor + Consistency findings.
+  // Verifier: each finding checked by the other model family. If it fails, the findings stay, unverified.
+  const removed: RemovedFinding[] = [];
+  const verified = await step(
+    "verifier",
+    (onModel) =>
+      verifyFindings(
+        blocks,
+        rawEdits ?? [],
+        rawIssues ?? [],
+        {
+          edits: rawEdits ? familyOf(answeredBy("editor", "edits")) : undefined,
+          missing: familyOf(answeredBy("consistency", "missing")),
+          kbJudge: familyOf(answeredBy("consistency", "kb-judge")),
+        },
+        onModel,
+      ),
+    (r) => r.removed.length,
+  ).catch(() => null);
+  if (!verified) failedAgents.push("verifier");
+  removed.push(...(verified?.removed ?? []));
+  const edits = rawEdits && (verified?.edits ?? rawEdits);
+  const issues = rawIssues && (verified?.issues ?? rawIssues);
+
+  // The score is built only from Editor + Consistency findings, after verification.
   const score: Score =
     edits && issues
       ? { status: "complete", before: qualityScore(issues, edits), afterEdits: qualityScore(issues, []) }
@@ -104,10 +134,23 @@ export async function runPipeline(
 
   const report = await step(
     "reporter",
-    (onModel) => reporter(blocks, edits ?? [], issues ?? [], failedAgents, lang, onModel),
+    async (onModel, note) => {
+      const draft = await reporter(blocks, edits ?? [], issues ?? [], failedAgents, lang, onModel);
+      try {
+        const check = await verifySummary(draft, blocks, issues ?? [], familyOf(answeredBy("reporter", "summary")), onModel);
+        removed.push(...check.removed);
+        if (!check.regenerate.length) return check.report;
+        note(`Summary regenerated without ${check.regenerate.length} unsupported claim(s)`);
+        // shortcut: the regenerated summary is not checked again; loop if one retry proves not enough.
+        return await reporter(blocks, edits ?? [], issues ?? [], failedAgents, lang, onModel, check.regenerate);
+      } catch (e) {
+        note(`Summary not verified: ${errorMessage(e)}`);
+        return draft;
+      }
+    },
     () => 1,
   ).catch(() => null);
   if (!report) failedAgents.push("reporter");
 
-  return { blocks, analysis, edits, issues, structured, report, score, failedAgents };
+  return { blocks, analysis, edits, issues, structured, report, score, failedAgents, removed };
 }

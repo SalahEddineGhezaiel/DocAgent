@@ -20,10 +20,13 @@ export const EMBEDDING_DIMENSIONS = 768;
 // Groq first wherever it does the job: Gemini free tier is slow and has low per-minute limits.
 export const MODELS = {
   analyst: [groqFast, geminiFlash],
-  editor: [geminiFlash, groqFast],
+  editor: [groqFast, geminiFlash], // Gemini was the slowest step (12–52 s)
   consistency: [groqBig, geminiFlash], // fact extraction, missing-info check, knowledge-base judging
   structurer: [groqFast, geminiFlash],
   reporter: [groqFast, geminiFlash],
+  // The Verifier checks a finding with the other model family than the one that produced it.
+  verifierForGroq: [geminiFlash, groqBig],
+  verifierForGemini: [groqBig, geminiFlash],
   ask: [groqBig, geminiFlash], // /api/ask: KB gate + answer
   evalJudge: [groqBig, geminiFlash], // npm run eval only
   embeddings: geminiEmbedding,
@@ -37,6 +40,11 @@ export type ModelUse = { step: string; model: string; ms: number; error?: string
 export type OnModel = (use: ModelUse) => void;
 
 const modelName = (m: LanguageModel) => (typeof m === "string" ? m : m.modelId);
+
+export type Family = "gemini" | "groq";
+/** The family of a model id as the trace reports it (e.g. "gemini-3.1-flash-lite", "openai/gpt-oss-20b"). */
+export const familyOf = (modelId: string | undefined): Family => (modelId?.startsWith("gemini") ? "gemini" : "groq");
+export const verifierModels = (producer: Family) => (producer === "gemini" ? MODELS.verifierForGemini : MODELS.verifierForGroq);
 
 /** Tries each model in order until one answers; reports every attempt, failed ones with their error. */
 export async function callWithFallback<T>(

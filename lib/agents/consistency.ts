@@ -23,7 +23,7 @@ import {
 const FACTS_SYSTEM = `You extract facts from a document split into blocks, each prefixed with its id like [b1].
 Extract every checkable claim: amounts, quantities, dates, deadlines, durations, places, people and their roles, decisions.
 For each fact return:
-- entity: the thing described, a short lowercase name in the document's language (e.g. "stand d'accueil", "festival")
+- entity: the specific thing described, a short lowercase name in the document's language (e.g. "stand d'accueil", "festival", "offre d'emploi"). Never a generic category ("tâche", "décision", "action", "point") shared by different things: two different tasks are two different entities
 - attribute: the property, a short lowercase name in the document's language (e.g. "budget", "date", "nombre de bénévoles")
 - value: the value as written in the text
 - normalizedValue: the same value in a canonical form, so equal values written differently compare equal: dates as YYYY-MM-DD (YYYY-MM or YYYY if partial), amounts as a plain number and ISO currency code ("1 250 €" and "1250 euros" → "1250 EUR"), counts as a plain number ("60"), durations as a number and English unit ("6 months"), anything else in lowercase as written
@@ -335,11 +335,19 @@ export async function consistency(
   const [facts, missing, kb] = await Promise.all([
     extractFacts(blocks, onModel),
     findMissing(blocks, analysis, outputLanguage, onModel),
-    knowledgeBaseWith(extraKbDocs),
+    knowledgeBaseWith(extraKbDocs).catch((e) => {
+      note(`Knowledge-base check skipped: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`);
+      return [];
+    }),
   ]);
   const [named, kbIssues] = await Promise.all([
     canonicalizeNames(facts, onModel, note),
-    checkAgainstKb(facts, kb, blocks, analysis, outputLanguage, onModel, note),
+    // A failed knowledge-base check (e.g. embedding quota) must not take down the contradiction and
+    // missing-info results: it is reported in the trace instead.
+    checkAgainstKb(facts, kb, blocks, analysis, outputLanguage, onModel, note).catch((e) => {
+      note(`Knowledge-base check skipped: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`);
+      return [];
+    }),
   ]);
   const kept = dropMissingCoveredByContradictions(missing, contradictionGroups(named)).map((m) => m.issue);
   return [...findContradictions(named), ...kept, ...kbIssues];

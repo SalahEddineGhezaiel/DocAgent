@@ -3,6 +3,8 @@
 // Prints found / missed / false positives, precision and recall, and Ask accuracy.
 // Usage: npm run eval                 (all fixtures, one at a time)
 //        npm run eval -- email-stage  (only fixtures whose name contains "email-stage")
+//        npm run eval -- --no-ask     (skip the Ask questions, e.g. when the embedding quota is used up)
+//        npm run eval -- --skip=doc-festival,long  (leave out fixtures whose name contains these)
 import { readdir, readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
@@ -14,11 +16,14 @@ import { findingsOf, formatAnswer, judge, judgeAsk, parseAskQuestions, scoreEval
 // Fixtures run strictly one after another, with a pause so free-tier per-minute quotas can refill.
 const PAUSE_BETWEEN_FIXTURES_MS = 20_000;
 
-const filter = process.argv[2] ?? "";
+const args = process.argv.slice(2);
+const skipAsk = args.includes("--no-ask");
+const filter = args.find((a) => !a.startsWith("--")) ?? "";
+const skip = (args.find((a) => a.startsWith("--skip="))?.slice(7) ?? "").split(",").filter(Boolean);
 const files = (await readdir("fixtures"))
-  .filter((f) => f.endsWith(".md") && !f.endsWith(".expected.md") && f.includes(filter))
+  .filter((f) => f.endsWith(".md") && !f.endsWith(".expected.md") && f.includes(filter) && !skip.some((s) => f.includes(s)))
   .sort();
-type Row = { fixture: string; seconds: number; docType: string; score: EvalScore; askCorrect: number; askTotal: number };
+type Row = { fixture: string; seconds: number; docType: string; score: EvalScore; askCorrect: number; askTotal: number; removed: number };
 const rows: Row[] = [];
 const crashed: string[] = [];
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -55,7 +60,7 @@ for (const [i, file] of files.entries()) {
   // Ask questions, one at a time. A failed request counts as a wrong answer and is reported as an error,
   // never as "not found" (which would look like a correct refusal).
   process.stdout.write("asking… ");
-  const cases = parseAskQuestions(answerKey);
+  const cases = skipAsk ? [] : parseAskQuestions(answerKey);
   const answers: (AskResult | Error)[] = [];
   for (const c of cases) answers.push(await ask({ question: c.question, text }).catch((e) => new Error(errorText(e))));
   const answered = cases.flatMap((c, j) => (answers[j] instanceof Error ? [] : [{ c, j, a: answers[j] as AskResult }]));
@@ -69,7 +74,7 @@ for (const [i, file] of files.entries()) {
       : judged[answered.findIndex((x) => x.j === j)];
   });
   console.log("done");
-  rows.push({ fixture: file, seconds, docType: result.analysis.docType, score, askCorrect: verdicts.filter((v) => v.correct).length, askTotal: cases.length });
+  rows.push({ fixture: file, seconds, docType: result.analysis.docType, score, askCorrect: verdicts.filter((v) => v.correct).length, askTotal: cases.length, removed: result.removed.length });
 
   for (const item of score.missed) console.log(`  MISSED    ${item}`);
   for (const item of score.mustNotHits) console.log(`  MUST-NOT  ${item}`);
@@ -79,6 +84,7 @@ for (const [i, file] of files.entries()) {
     const shown = answer instanceof Error ? "ERROR" : formatAnswer(answer).slice(0, 160);
     if (!v.correct) console.log(`  ASK ✗     ${cases[j].question} → ${shown} (${v.reason})`);
   });
+  for (const r of result.removed) console.log(`  REMOVED   ${r.kind}: ${r.text.slice(0, 110)} — ${r.reason.slice(0, 80)}`);
   for (const n of notes) console.log(`  note      ${n}`);
   console.log(`  ${formatEmbeddingStats()}`);
   resetEmbeddingStats();
@@ -86,7 +92,7 @@ for (const [i, file] of files.entries()) {
 }
 
 const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)}%` : "—");
-const table = rows.map(({ fixture, seconds, docType, score: s, askCorrect, askTotal }) => ({
+const table = rows.map(({ fixture, seconds, docType, score: s, askCorrect, askTotal, removed }) => ({
   fixture,
   docType,
   time: `${seconds.toFixed(0)} s`,
@@ -96,7 +102,8 @@ const table = rows.map(({ fixture, seconds, docType, score: s, askCorrect, askTo
   "must-NOT hits": s.mustNotHits.length,
   precision: pct(s.findings - s.falsePositives.length, s.findings),
   recall: pct(s.found, s.expected),
-  ask: `${askCorrect}/${askTotal}`,
+  "verifier removed": removed,
+  ask: askTotal ? `${askCorrect}/${askTotal}` : "—",
 }));
 console.log();
 console.table(table);

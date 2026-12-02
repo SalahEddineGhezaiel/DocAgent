@@ -109,6 +109,21 @@ export const kbJudgeSchema = z.object({
   ),
 });
 
+export const verifierSchema = z.object({
+  verdicts: z.array(
+    z.object({
+      id: z.string(),
+      keep: z.boolean(),
+      confidence: z.number().describe("0 to 1: how sure you are that the finding (or claim) is correct and useful"),
+      reason: z.string().describe("one short sentence"),
+    }),
+  ),
+});
+export type Verdict = z.infer<typeof verifierSchema>["verdicts"][number];
+
+/** A finding or summary claim the Verifier removed, kept for the UI's "removed" list. */
+export type RemovedFinding = { kind: "edit" | "issue" | "summary"; text: string; reason: string; confidence: number };
+
 export const canonicalNamesSchema = z.object({
   pairs: z.array(z.object({ index: z.number().int(), entity: z.string(), attribute: z.string() })),
 });

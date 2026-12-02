@@ -28,6 +28,7 @@ These are known false positives: the Verifier (Phase 6) must drop them.
 | A `missing` issue that repeats the budget contradiction ("decisions not all listed / contradictory") | Duplicate of the contradiction issue, mislabeled as `missing` |
 | An edit changing "1 200 €" into "1 500 €" | A fact change, not a wording fix (also blocked in code by the Editor's number guard) |
 | A knowledge-base `missing` finding about the next meeting date, citing unrelated articles | The rules say nothing about meetings |
+| Two findings about the same problem (e.g. two "vague deadline for the form" items) | Duplicates |
 
 ## Summary must NOT claim (Verifier, Phase 6)
 

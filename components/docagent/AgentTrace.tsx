@@ -1,7 +1,7 @@
 import { Check, Circle, Loader2, X } from "lucide-react";
 import type { AgentName, ProgressEvent } from "@/lib/orchestrator";
 
-const AGENTS = ["analyst", "editor", "consistency", "structurer", "reporter"] as const satisfies readonly AgentName[];
+const AGENTS = ["analyst", "editor", "consistency", "structurer", "verifier", "reporter"] as const satisfies readonly AgentName[];
 
 export function AgentTrace({ trace }: { trace: Partial<Record<AgentName, ProgressEvent>> }) {
   return (
@@ -26,7 +26,7 @@ export function AgentTrace({ trace }: { trace: Partial<Record<AgentName, Progres
               </span>
             </div>
             {e?.status === "done" && e.count !== undefined && agent !== "reporter" && (
-              <p className="ml-6 text-xs text-muted-foreground">{e.count} found</p>
+              <p className="ml-6 text-xs text-muted-foreground">{e.count} {agent === "verifier" ? "removed" : "found"}</p>
             )}
             {e?.models && (
               <ul className="ml-6 mt-1 space-y-0.5 text-xs text-muted-foreground">

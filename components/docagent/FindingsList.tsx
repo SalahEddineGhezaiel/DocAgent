@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { AnalyzeResult } from "@/lib/orchestrator";
+import type { RemovedFinding } from "@/lib/schemas";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -43,6 +45,8 @@ export function FindingsList(p: Props) {
     p.active === key ? { outline: "2px solid var(--da-accent)", outlineOffset: 1 } : undefined;
 
   return (
+    <>
+    <VerifierRemoved removed={result.removed} failed={result.failedAgents.includes("verifier")} />
     <Tabs value={p.tab} onValueChange={(v) => p.onTab(v as FindingsTab)}>
       <TabsList className="w-full flex-wrap group-data-horizontal/tabs:h-auto">
         <TabsTrigger value="improvements">Improvements {result.edits && `(${result.edits.length})`}</TabsTrigger>
@@ -190,5 +194,37 @@ export function FindingsList(p: Props) {
         </dl>
       </TabsContent>
     </Tabs>
+    </>
+  );
+}
+
+const REMOVED_KIND = { edit: "Edit", issue: "Issue", summary: "Summary claim" } as const;
+
+function VerifierRemoved({ removed, failed }: { removed: RemovedFinding[]; failed: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (failed) {
+    return <p className="mb-2 text-xs text-destructive">Verifier failed: findings below are unverified.</p>;
+  }
+  return (
+    <div className="mb-2 text-xs text-muted-foreground">
+      <span>Verifier: {removed.length} removed</span>
+      {removed.length > 0 && (
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="ml-2 cursor-pointer underline">
+          {open ? "Hide" : "Show"}
+        </button>
+      )}
+      {open && (
+        <ul className="mt-1 space-y-1">
+          {removed.map((r, i) => (
+            <li key={i} className="rounded border border-dashed p-2">
+              <span className="font-medium">{REMOVED_KIND[r.kind]}:</span> <span className="line-through">{r.text}</span>
+              <span className="block">
+                {r.reason} (confidence {r.confidence.toFixed(2)})
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

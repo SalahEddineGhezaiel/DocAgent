@@ -1,0 +1,113 @@
+import { generateStructured, verifierModels, type Family, type OnModel } from "../models.ts";
+import { formatBlocks } from "../ingest.ts";
+import {
+  verifierSchema,
+  type Block,
+  type Edit,
+  type Issue,
+  type RemovedFinding,
+  type Report,
+  type Verdict,
+} from "../schemas.ts";
+
+const FINDINGS_SYSTEM = `You are a strict reviewer of findings produced by other models about a document.
+You receive the document blocks ([b1] …; "##" marks a heading, "-" a list item) and numbered findings. Judge only the findings listed under "Judge these"; the others are context.
+For each one return keep, a confidence from 0 to 1 that it is correct and useful, and a short reason. Drop it (keep = false) when:
+- it reports the same problem as another finding (keep the clearest one, drop the others);
+- it is an edit that adds, removes or changes meaning, facts, names, numbers or dates, or rewrites text that was already correct and clear (a spelling or grammar correction that keeps the meaning is exactly what edits are for: keep it when the original really is wrong);
+- it says information is missing or vague, but the document gives it, in any wording or form;
+- it cites a reference excerpt that does not support it, or applies a rule to something the rule is not about;
+- you cannot check it against the text.`;
+
+const SUMMARY_SYSTEM = `You check a summary of a document against the document.
+You receive the document blocks, the problems found in it, and numbered summary claims.
+For each claim return keep, a confidence from 0 to 1 that it is supported, and a short reason. A claim is supported when the document blocks or the listed problems state it. Drop (keep = false) any claim that adds a fact, a date, a number, a cause or a judgement that neither of them states.`;
+
+/** The Verifier drops a finding it marks keep = false, or keeps with a confidence below this. */
+export const MIN_CONFIDENCE = 0.6;
+
+const confidenceOf = (v: Verdict) => Math.min(1, Math.max(0, v.confidence));
+const rejects = (v: Verdict | undefined) => Boolean(v && (!v.keep || confidenceOf(v) < MIN_CONFIDENCE));
+
+const describeEdit = (e: Edit) => `edit/${e.kind} [${e.blockId}] "${e.original}" → "${e.suggestion}" (${e.reason})`;
+const describeIssue = (i: Issue) =>
+  `${i.kind} (${i.severity}) [${i.blockIds.join(", ")}] ${i.description}` +
+  (i.evidence.length ? ` — evidence: ${i.evidence.join(" | ")}` : "");
+
+/**
+ * Applies the verdicts. Guards: a contradiction is proven in code from canonical values, so it is never
+ * dropped; a finding without a verdict is kept (a reviewer that skipped it has not shown it is wrong).
+ */
+export function applyVerdicts(edits: Edit[], issues: Issue[], verdicts: Verdict[]) {
+  const byId = new Map(verdicts.map((v) => [v.id, v]));
+  const removed: RemovedFinding[] = [];
+  const keep = <T>(item: T, id: string, kind: "edit" | "issue", text: string) => {
+    const v = byId.get(id);
+    if (!rejects(v)) return true;
+    removed.push({ kind, text, reason: v!.reason, confidence: confidenceOf(v!) });
+    return false;
+  };
+  return {
+    edits: edits.filter((e, i) => keep(e, `e${i}`, "edit", describeEdit(e))),
+    issues: issues.filter((x, i) => x.kind === "contradiction" || keep(x, `i${i}`, "issue", describeIssue(x))),
+    removed,
+  };
+}
+
+/** Which family produced each finding: the trace's model for that step. Code-made contradictions have none. */
+export type Producers = { edits?: Family; missing?: Family; kbJudge?: Family };
+const producerOf = (id: string, issues: Issue[], p: Producers): Family | null => {
+  if (id.startsWith("e")) return p.edits ?? "groq";
+  const issue = issues[Number(id.slice(1))];
+  if (issue.kind === "contradiction") return null;
+  return (issue.kbSources.length ? p.kbJudge : p.missing) ?? "groq";
+};
+
+export async function verifyFindings(blocks: Block[], edits: Edit[], issues: Issue[], producers: Producers, onModel: OnModel) {
+  const all = [...edits.map((e, i) => [`e${i}`, describeEdit(e)]), ...issues.map((x, i) => [`i${i}`, describeIssue(x)])];
+  // One call per producing family, each judged by the other family; every call sees all findings for duplicates.
+  const groups = Map.groupBy(
+    all.filter(([id]) => producerOf(id, issues, producers)),
+    ([id]) => producerOf(id, issues, producers)!,
+  );
+  const verdicts = (
+    await Promise.all(
+      [...groups].map(async ([family, judged]) => {
+        const output = await generateStructured(verifierModels(family), `findings (${family} → other family)`, onModel, {
+          system: FINDINGS_SYSTEM,
+          prompt:
+            `Document:\n${formatBlocks(blocks)}\n\nAll findings:\n${all.map(([id, t]) => `${id}: ${t}`).join("\n")}\n\n` +
+            `Judge these: ${judged.map(([id]) => id).join(", ")}`,
+          schema: verifierSchema,
+        });
+        const ids = new Set(judged.map(([id]) => id));
+        return output.verdicts.filter((v) => ids.has(v.id)); // a family's reviewer only decides for its own group
+      }),
+    )
+  ).flat();
+  return applyVerdicts(edits, issues, verdicts);
+}
+
+/**
+ * Checks the Reporter's claims. Unsupported key points are removed; if the tldr or the summary is
+ * unsupported, `regenerate` lists the claims to avoid so the caller can ask the Reporter again.
+ */
+export async function verifySummary(report: Report, blocks: Block[], issues: Issue[], producer: Family, onModel: OnModel) {
+  const claims: [string, string][] = [["tldr", report.tldr], ["summary", report.summary], ...report.keyPoints.map((k, i) => [`k${i}`, k] as [string, string])];
+  const output = await generateStructured(verifierModels(producer), "summary-check", onModel, {
+    system: SUMMARY_SYSTEM,
+    prompt:
+      `Document:\n${formatBlocks(blocks)}\n\nProblems found:\n${issues.map((i) => `- ${describeIssue(i)}`).join("\n") || "none"}\n\n` +
+      `Claims:\n${claims.map(([id, t]) => `${id}: ${t}`).join("\n")}`,
+    schema: verifierSchema,
+  });
+  const byId = new Map(output.verdicts.map((v) => [v.id, v]));
+  const removed: RemovedFinding[] = claims
+    .filter(([id]) => rejects(byId.get(id)))
+    .map(([id, text]) => ({ kind: "summary", text, reason: byId.get(id)!.reason, confidence: confidenceOf(byId.get(id)!) }));
+  return {
+    report: { ...report, keyPoints: report.keyPoints.filter((_, i) => !rejects(byId.get(`k${i}`))) },
+    regenerate: ["tldr", "summary"].filter((id) => rejects(byId.get(id))).map((id) => claims.find(([c]) => c === id)![1]),
+    removed,
+  };
+}
