@@ -6,6 +6,7 @@ import { structurer } from "./agents/structurer.ts";
 import { reporter } from "./agents/reporter.ts";
 import { qualityScore } from "./score.ts";
 import type { AnalyzeOptions, Analysis, Block, Edit, Issue, Report, Score, Structured } from "./schemas.ts";
+import type { ModelUse, OnModel } from "./models.ts";
 
 export type AgentName = "analyst" | "editor" | "consistency" | "structurer" | "reporter";
 export type ProgressEvent = {
@@ -14,6 +15,8 @@ export type ProgressEvent = {
   ms?: number;
   count?: number;
   error?: string;
+  /** Model attempts so far, per step (agents using callWithFallback). Failed attempts carry `error`. */
+  models?: ModelUse[];
 };
 export type AnalyzeResult = {
   blocks: Block[];
@@ -32,22 +35,29 @@ export type StreamMessage =
   | { type: "result"; result: AnalyzeResult }
   | { type: "error"; error: string };
 
-const errorMessage =(e: unknown) => (e instanceof Error ? e.message : String(e));
+const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export async function runPipeline(
   text: string,
   onEvent: (e: ProgressEvent) => void = () => {},
   options: AnalyzeOptions = {},
 ): Promise<AnalyzeResult> {
-  async function step<T>(agent: AgentName, fn: () => Promise<T>, count: (r: T) => number): Promise<T> {
+  async function step<T>(agent: AgentName, fn: (onModel: OnModel) => Promise<T>, count: (r: T) => number): Promise<T> {
     const start = Date.now();
+    const models: ModelUse[] = [];
+    const extra = () => (models.length ? { models: [...models] } : {});
     onEvent({ agent, status: "running" });
+    // Each finished model attempt is streamed right away, so the trace shows steps and fallbacks live.
+    const onModel: OnModel = (use) => {
+      models.push(use);
+      onEvent({ agent, status: "running", ...extra() });
+    };
     try {
-      const r = await fn();
-      onEvent({ agent, status: "done", ms: Date.now() - start, count: count(r) });
+      const r = await fn(onModel);
+      onEvent({ agent, status: "done", ms: Date.now() - start, count: count(r), ...extra() });
       return r;
     } catch (e) {
-      onEvent({ agent, status: "failed", ms: Date.now() - start, error: errorMessage(e) });
+      onEvent({ agent, status: "failed", ms: Date.now() - start, error: errorMessage(e), ...extra() });
       throw e;
     }
   }
@@ -57,14 +67,13 @@ export async function runPipeline(
   if (!blocks.length) throw new Error("The document is empty.");
 
   // Every later agent needs the analysis, so an Analyst failure ends the run.
-  const analysis = await step("analyst", () => analyst(blocks), (a) => a.sections.length);
+  const analysis = await step("analyst", (onModel) => analyst(blocks, onModel), (a) => a.sections.length);
   const lang = options.language || analysis.language;
 
-  // shortcut: options.knowledgeBase is accepted but unused until the RAG check (phase 4).
   const [edits, issues, structured] = await Promise.allSettled([
-    step("editor", () => editor(blocks, analysis, lang), (r) => r.length),
-    step("consistency", () => consistency(blocks, analysis, lang), (r) => r.length),
-    step("structurer", () => structurer(blocks, analysis, options.fields), (r) => Object.keys(r.fields).length),
+    step("editor", (onModel) => editor(blocks, analysis, lang, onModel), (r) => r.length),
+    step("consistency", (onModel) => consistency(blocks, analysis, lang, onModel, options.knowledgeBase), (r) => r.length),
+    step("structurer", (onModel) => structurer(blocks, analysis, onModel, options.fields), (r) => Object.keys(r.fields).length),
   ]).then((rs) => [valueOrNull(rs[0]), valueOrNull(rs[1]), valueOrNull(rs[2])] as const);
 
   const failedAgents: AgentName[] = [];
@@ -80,7 +89,7 @@ export async function runPipeline(
 
   const report = await step(
     "reporter",
-    () => reporter(blocks, edits ?? [], issues ?? [], failedAgents, lang),
+    (onModel) => reporter(blocks, edits ?? [], issues ?? [], failedAgents, lang, onModel),
     () => 1,
   ).catch(() => null);
   if (!report) failedAgents.push("reporter");

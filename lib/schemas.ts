@@ -20,8 +20,20 @@ export const analyzeRequestSchema = z.object({
 export type AnalyzeRequest = z.infer<typeof analyzeRequestSchema>;
 export type AnalyzeOptions = Omit<AnalyzeRequest, "text">;
 
+export const DOC_TYPES = [
+  "meeting_report",
+  "form",
+  "article",
+  "report",
+  "letter",
+  "product_sheet",
+  "procedure",
+  "other",
+] as const;
+export type DocType = (typeof DOC_TYPES)[number];
+
 export const analysisSchema = z.object({
-  docType: z.string().describe("short snake_case type, e.g. meeting_report, contract, cv, invoice, policy, article"),
+  docType: z.enum(DOC_TYPES),
   language: z.string().describe("ISO 639-1 code of the document's language, e.g. fr, en"),
   audience: z.string(),
   sections: z.array(z.object({ title: z.string(), blockIds: z.array(z.string()) })),
@@ -59,7 +71,19 @@ export const issueSchema = z.object({
 });
 export type Issue = z.infer<typeof issueSchema>;
 
-export const checklistSchema = z.object({ fields: z.array(z.string()) });
+export const kbJudgeSchema = z.object({
+  findings: z.array(
+    z.object({
+      factIndex: z.number().int().describe("index of the fact, as numbered in the prompt"),
+      kind: z.enum(["kb_conflict", "missing"]),
+      severity,
+      description: z.string(),
+      kbIds: z.array(z.string()).describe("ids of the reference excerpts that support the finding, without the kb: prefix"),
+    }),
+  ),
+});
+
+export const checklistSchema =z.object({ fields: z.array(z.string()) });
 export const missingSchema = z.object({
   missing: z.array(
     z.object({

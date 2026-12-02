@@ -1,5 +1,4 @@
-import { generateText, Output } from "ai";
-import { MODELS, LLM_TIMEOUT_MS } from "../models.ts";
+import { MODELS, generateStructured, type OnModel } from "../models.ts";
 import { formatBlocks } from "../ingest.ts";
 import { structurerLlmSchema, type Analysis, type Block, type Structured } from "../schemas.ts";
 
@@ -11,13 +10,16 @@ If the document states several values for the same field, use the final decided 
 Keep text values in the document's language.`;
 
 // `fields` empty = let the model pick keys for the detected docType.
-export async function structurer(blocks: Block[], analysis: Analysis, fields: string[] = []): Promise<Structured> {
-  const { output } = await generateText({
-    model: MODELS.structurer,
-    timeout: LLM_TIMEOUT_MS,
+export async function structurer(
+  blocks: Block[],
+  analysis: Analysis,
+  onModel: OnModel,
+  fields: string[] = [],
+): Promise<Structured> {
+  const output = await generateStructured(MODELS.structurer, "fields", onModel, {
     system: SYSTEM,
     prompt: `Document type: ${analysis.docType}\nFields: ${fields.join(", ") || "(choose them)"}\n\n${formatBlocks(blocks)}`,
-    output: Output.object({ schema: structurerLlmSchema }),
+    schema: structurerLlmSchema,
   });
   const got = Object.fromEntries(output.fields.map((f) => [f.key, f.value]));
   // Requested fields: exactly those keys, in that order, null when the model skipped one.

@@ -1,5 +1,4 @@
-import { generateText, Output } from "ai";
-import { MODELS, LLM_TIMEOUT_MS } from "../models.ts";
+import { MODELS, generateStructured, type OnModel } from "../models.ts";
 import { formatBlocks } from "../ingest.ts";
 import { editorSchema, type Analysis, type Block, type Edit } from "../schemas.ts";
 
@@ -21,13 +20,11 @@ const numbers = (s: string) =>
 // Code guard for the prompt rule: an edit that adds, drops or changes a number/date is a fact change.
 export const keepsFacts = (e: Edit) => numbers(e.original) === numbers(e.suggestion);
 
-export async function editor(blocks: Block[], analysis: Analysis, outputLanguage: string): Promise<Edit[]> {
-  const { output } = await generateText({
-    model: MODELS.editor,
-    timeout: LLM_TIMEOUT_MS,
+export async function editor(blocks: Block[], analysis: Analysis, outputLanguage: string, onModel: OnModel): Promise<Edit[]> {
+  const output = await generateStructured(MODELS.editor, "edits", onModel, {
     system: SYSTEM,
     prompt: `Document language: ${analysis.language}\nOutput language: ${outputLanguage}\n\n${formatBlocks(blocks)}`,
-    output: Output.object({ schema: editorSchema }),
+    schema: editorSchema,
   });
   const text = new Map(blocks.map((b) => [b.id, b.text]));
   // The UI replaces `original` inside the block, so it must exist there verbatim.

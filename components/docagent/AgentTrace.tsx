@@ -28,6 +28,16 @@ export function AgentTrace({ trace }: { trace: Partial<Record<AgentName, Progres
             {e?.status === "done" && e.count !== undefined && agent !== "reporter" && (
               <p className="ml-6 text-xs text-muted-foreground">{e.count} found</p>
             )}
+            {e?.models && (
+              <ul className="ml-6 mt-1 space-y-0.5 text-xs text-muted-foreground">
+                {e.models.map((m, i) => (
+                  <li key={i} className={m.error ? "text-destructive" : undefined} title={m.error}>
+                    {m.step}: <span className="font-mono">{m.model}</span> · {(m.ms / 1000).toFixed(1)} s
+                    {m.error && (/timeout|aborted/i.test(m.error) ? " · timed out" : " · failed")}
+                  </li>
+                ))}
+              </ul>
+            )}
             {e?.status === "failed" && <p className="ml-6 text-xs break-words text-destructive">{e.error}</p>}
           </li>
         );

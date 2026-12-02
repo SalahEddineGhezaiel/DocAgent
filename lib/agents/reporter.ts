@@ -1,5 +1,4 @@
-import { generateText, Output } from "ai";
-import { MODELS, LLM_TIMEOUT_MS } from "../models.ts";
+import { MODELS, generateStructured, type OnModel } from "../models.ts";
 import { formatBlocks } from "../ingest.ts";
 import { reportLlmSchema, type Block, type Edit, type Issue, type Report } from "../schemas.ts";
 
@@ -9,23 +8,21 @@ Mention the most important problems, if any, in the summary.
 If some checks failed, do not claim the document has no problems.
 Answer in the output language.`;
 
-export async function reporter(
+export function reporter(
   blocks: Block[],
   edits: Edit[],
   issues: Issue[],
   failedChecks: string[],
   outputLanguage: string,
+  onModel: OnModel,
 ): Promise<Report> {
   const problems = issues.map((i) => `- (${i.severity}) ${i.kind}: ${i.description}`).join("\n") || "none";
-  const { output } = await generateText({
-    model: MODELS.reporter,
-    timeout: LLM_TIMEOUT_MS,
+  return generateStructured(MODELS.reporter, "summary", onModel, {
     system: SYSTEM,
     prompt:
       `Output language: ${outputLanguage}\n\n${formatBlocks(blocks)}\n\n` +
       `Problems found:\n${problems}\nWriting fixes suggested: ${edits.length}\n` +
       `Checks that failed (results unknown): ${failedChecks.join(", ") || "none"}`,
-    output: Output.object({ schema: reportLlmSchema }),
+    schema: reportLlmSchema,
   });
-  return output;
 }

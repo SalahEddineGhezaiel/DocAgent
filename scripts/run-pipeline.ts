@@ -11,7 +11,10 @@ const result = await runPipeline(text, (e) =>
     `[${e.status.padEnd(7)}] ${e.agent.padEnd(11)}` +
       (e.ms !== undefined ? ` ${e.ms} ms` : "") +
       (e.count !== undefined ? ` · ${e.count} found` : "") +
-      (e.error ? ` · ERROR: ${e.error}` : ""),
+      (e.error ? ` · ERROR: ${e.error}` : "") +
+      (e.status !== "running" && e.models
+        ? e.models.map((m) => `\n            ${m.step}: ${m.model} ${m.ms} ms${m.error ? ` FAILED (${m.error})` : ""}`).join("")
+        : ""),
   ),
 );
 

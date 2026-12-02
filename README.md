@@ -21,6 +21,7 @@ npm run dev                        # http://localhost:3000
 |---|---|
 | `npm run dev` | Demo app with "Load example" |
 | `npm run pipeline -- [file.md]` | Runs the agents on a file (default: the festival fixture) and prints every result |
+| `npm run build-kb` | Rebuilds `data/kb-index.json` from `knowledge/*.md` (run after editing the knowledge base; commit the result) |
 | `npm test` | Tests for the code-only logic (no API calls) |
 | `npm run build` | Production build |
 
@@ -33,7 +34,8 @@ DocAgent is one API route plus one React component. The component talks only to 
 Copy these into your Next.js (App Router) app, keeping the paths:
 
 - `app/api/analyze/route.ts`
-- `lib/` (agents, orchestrator, schemas, models, ingest, score)
+- `lib/` (agents, orchestrator, schemas, models, ingest, score, rag)
+- `data/kb-index.json` (your knowledge base: put your reference `.md` files in `knowledge/` and run `npm run build-kb`, or ship an empty `[]` to skip the check)
 - `components/docagent/` and the shadcn components it uses: `components/ui/{button,badge,tabs,textarea}.tsx`
 
 Install the dependencies: `ai @ai-sdk/google @ai-sdk/groq zod sonner lucide-react`, plus shadcn/ui and Tailwind. Copy `"allowImportingTsExtensions": true` into your `tsconfig.json` too, because `lib/` imports use `.ts` extensions. Set `GEMINI_API_KEY` and `GROQ_API_KEY` as server environment variables; they are never sent to the browser.
@@ -58,7 +60,7 @@ export default function Page() {
 
 | Prop | Type | Default | Meaning |
 |---|---|---|---|
-| `knowledgeBase` | `{ name: string; text: string }[]` | none | Extra reference documents to check against. Accepted now; used once the knowledge-base check (phase 4, RAG) is in place. |
+| `knowledgeBase` | `{ name: string; text: string }[]` | none | Extra reference documents (Markdown) to check against, embedded per request on top of the prebuilt index. Conflicts cite them as `name#n`. |
 | `fields` | `string[]` | auto | Structured-data keys to extract, in this order. Empty or missing: chosen from the detected document type. |
 | `language` | `string` | document's language | Language of reasons, issue descriptions and the summary. Edit suggestions always stay in the document's language. |
 | `theme` | `Partial<Record<"accent" \| kind, string>>` | built-in palette | Any CSS colors. Kinds: `spelling`, `grammar`, `clarity`, `simplify`, `contradiction`, `missing`, `kb_conflict`. |
@@ -84,19 +86,24 @@ Otherwise the response is a stream of **NDJSON** (`application/x-ndjson`): one J
 
 ```jsonc
 {"type":"progress","agent":"analyst","status":"running"}
-{"type":"progress","agent":"analyst","status":"done","ms":1560,"count":7}
-{"type":"progress","agent":"editor","status":"failed","ms":60013,"error":"The operation was aborted due to timeout"}
+{"type":"progress","agent":"analyst","status":"done","ms":1560,"count":7,
+ "models":[{"step":"analysis","model":"openai/gpt-oss-20b","ms":1558}]}
+{"type":"progress","agent":"consistency","status":"running",
+ "models":[{"step":"missing","model":"openai/gpt-oss-120b","ms":26346,"error":"Rate limit reached…"},
+           {"step":"missing","model":"gemini-3.1-flash-lite","ms":15356}]}   // fallback after a failed attempt
+{"type":"progress","agent":"editor","status":"failed","ms":60152,"error":"…"}
 …
 {"type":"result","result":{ … }}   // last line on success
 {"type":"error","error":"…"}        // last line if the whole run failed (empty document, Analyst failed)
 ```
 
-`agent` is one of `analyst`, `editor`, `consistency`, `structurer`, `reporter`. The `result` object:
+`agent` is one of `analyst`, `editor`, `consistency`, `structurer`, `reporter`. `models` lists every model attempt per step: when a call times out, is rate-limited or returns invalid JSON, the next model in the routing table (`lib/models.ts`) is tried. The `result` object:
 
 ```ts
 type AnalyzeResult = {
   blocks: { id: string; type: "heading" | "paragraph" | "list_item"; text: string }[]; // ids b1, b2, …
-  analysis: { docType: string; language: string; audience: string; readingLevel: string;
+  analysis: { docType: "meeting_report" | "form" | "article" | "report" | "letter" | "product_sheet" | "procedure" | "other";
+              language: string; audience: string; readingLevel: string;
               topics: string[]; sections: { title: string; blockIds: string[] }[] };
   edits: { blockId: string; kind: "spelling" | "grammar" | "clarity" | "simplify";
            original: string;   // exact substring of the block's text

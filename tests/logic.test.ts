@@ -3,10 +3,102 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ingest } from "../lib/ingest.ts";
-import { findContradictions } from "../lib/agents/consistency.ts";
+import { findContradictions, toKbIssues } from "../lib/agents/consistency.ts";
 import { qualityScore } from "../lib/score.ts";
 import { keepsFacts } from "../lib/agents/editor.ts";
 import { applyEdits } from "../lib/apply-edits.ts";
+import { chunkMarkdown } from "../lib/rag/chunk.ts";
+import { search } from "../lib/rag/store.ts";
+import { callWithFallback, generateStructured, type ModelUse } from "../lib/models.ts";
+import type { LanguageModel } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
+import { z } from "zod";
+
+test("generateStructured falls back when a model returns invalid JSON or the wrong schema", async () => {
+  const answering = (modelId: string, text: string) =>
+    new MockLanguageModelV4({
+      modelId,
+      doGenerate: async () => ({
+        content: [{ type: "text", text }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: {
+          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 1, text: 1, reasoning: 0 },
+        },
+        warnings: [],
+      }),
+    });
+  const uses: ModelUse[] = [];
+  const output = await generateStructured(
+    [answering("broken-json", '{"title": "oops"'), answering("wrong-schema", '{"title": 42}'), answering("good", '{"title": "ok"}')],
+    "summary",
+    (u) => uses.push(u),
+    { system: "s", prompt: "p", schema: z.object({ title: z.string() }) },
+  );
+  assert.deepEqual(output, { title: "ok" });
+  assert.deepEqual(uses.map((u) => [u.model, Boolean(u.error)]), [["broken-json", true], ["wrong-schema", true], ["good", false]]);
+});
+
+test("callWithFallback moves to the next model on failure, reports every attempt, throws if all fail", async () => {
+  const [a, b] = ["model-a", "model-b"].map((modelId) => ({ modelId }) as unknown as LanguageModel);
+  const uses: ModelUse[] = [];
+  const result = await callWithFallback([a, b], "facts", (u) => uses.push(u), async (m) => {
+    if (m === a) throw new Error("The operation was aborted due to timeout");
+    return "ok";
+  });
+  assert.equal(result, "ok");
+  assert.deepEqual(uses.map((u) => [u.step, u.model, Boolean(u.error)]), [["facts", "model-a", true], ["facts", "model-b", false]]);
+
+  await assert.rejects(
+    callWithFallback([a, b], "kb-judge", () => {}, async (m) => {
+      throw new Error(`down: ${(m as { modelId: string }).modelId}`);
+    }),
+    /down: model-b/,
+  );
+});
+
+test("chunkMarkdown makes one chunk per section, prefixed with its heading path", () => {
+  const chunks = chunkMarkdown(readFileSync("knowledge/reglement-festival.md", "utf8"), "reglement");
+  assert.deepEqual(chunks.map((c) => c.id), ["reglement#1", "reglement#2", "reglement#3", "reglement#4"]);
+  assert.match(chunks[1].text, /^Règlement du Festival Solidaire 2026 > Article 2 — Bénévoles\n\n.*maximum 50 bénévoles/);
+});
+
+test("chunkMarkdown splits a long section on paragraphs with overlap", () => {
+  const para = (n: number) => `Paragraph ${n} ` + "x".repeat(900);
+  const chunks = chunkMarkdown(`# Long\n\n${para(1)}\n\n${para(2)}\n\n${para(3)}`, "doc");
+  assert.equal(chunks.length, 2);
+  assert.ok(chunks.every((c) => c.text.startsWith("Long\n\n") && c.text.length <= 2000 + 250));
+  assert.ok(chunks[1].text.includes("x".repeat(150) + "\n\nParagraph 3")); // tail of paragraph 2 carried over
+});
+
+test("search ranks by cosine similarity and rejects a dimension mismatch", () => {
+  const kb = [
+    { id: "a#1", source: "a", text: "A", embedding: [1, 0] },
+    { id: "a#2", source: "a", text: "B", embedding: [0, 1] },
+    { id: "a#3", source: "a", text: "C", embedding: [0.7, 0.7] },
+  ];
+  assert.deepEqual(search(kb, [0, 1], 2).map((h) => h.id), ["a#2", "a#3"]);
+  assert.throws(() => search(kb, [1, 0, 0], 2), /build-kb/);
+});
+
+test("toKbIssues keeps only grounded findings with citations, once each", () => {
+  const facts = [{ entity: "inscriptions", attribute: "date limite", value: "20 janvier 2027", blockId: "b6" }];
+  const hits = [[{ id: "reglement#1", source: "reglement", text: "Title > Article 1\n\nJusqu'au 15 janvier.", embedding: [], score: 0.8 }]];
+  const finding = { factIndex: 0, kind: "kb_conflict" as const, severity: "high" as const, description: "20 > 15", kbIds: ["kb:reglement#1"] };
+  const issues = toKbIssues(
+    [
+      finding,
+      finding, // duplicate
+      { ...finding, kbIds: ["reglement#9"] }, // cites a chunk that was not retrieved
+      { ...finding, factIndex: 5 }, // no such fact
+    ],
+    facts,
+    hits,
+  );
+  assert.equal(issues.length, 1);
+  assert.deepEqual(issues[0].kbSources, ["reglement#1"]);
+  assert.deepEqual(issues[0].evidence, ["[b6] 20 janvier 2027", "[kb:reglement#1] Jusqu'au 15 janvier."]);
+});
 
 test("applyEdits applies in order, skips edits whose text is gone, keeps $ literal", () => {
   const e = (original: string, suggestion: string) =>
