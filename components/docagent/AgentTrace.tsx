@@ -38,6 +38,11 @@ export function AgentTrace({ trace }: { trace: Partial<Record<AgentName, Progres
                 ))}
               </ul>
             )}
+            {e?.notes?.map((n, i) => (
+              <p key={i} className="ml-6 mt-1 text-xs italic text-muted-foreground">
+                {n}
+              </p>
+            ))}
             {e?.status === "failed" && <p className="ml-6 text-xs break-words text-destructive">{e.error}</p>}
           </li>
         );

@@ -24,6 +24,7 @@ export const MODELS = {
   consistency: [groqBig, geminiFlash], // fact extraction, missing-info check, knowledge-base judging
   structurer: [groqFast, geminiFlash],
   reporter: [groqFast, geminiFlash],
+  evalJudge: [groqBig, geminiFlash], // npm run eval only
   embeddings: geminiEmbedding,
 };
 

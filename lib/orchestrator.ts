@@ -17,6 +17,8 @@ export type ProgressEvent = {
   error?: string;
   /** Model attempts so far, per step (agents using callWithFallback). Failed attempts carry `error`. */
   models?: ModelUse[];
+  /** Short decisions worth showing, e.g. "Knowledge base not applicable to this document". */
+  notes?: string[];
 };
 export type AnalyzeResult = {
   blocks: Block[];
@@ -42,18 +44,27 @@ export async function runPipeline(
   onEvent: (e: ProgressEvent) => void = () => {},
   options: AnalyzeOptions = {},
 ): Promise<AnalyzeResult> {
-  async function step<T>(agent: AgentName, fn: (onModel: OnModel) => Promise<T>, count: (r: T) => number): Promise<T> {
+  async function step<T>(
+    agent: AgentName,
+    fn: (onModel: OnModel, note: (message: string) => void) => Promise<T>,
+    count: (r: T) => number,
+  ): Promise<T> {
     const start = Date.now();
     const models: ModelUse[] = [];
-    const extra = () => (models.length ? { models: [...models] } : {});
+    const notes: string[] = [];
+    const extra = () => ({ ...(models.length > 0 && { models: [...models] }), ...(notes.length > 0 && { notes: [...notes] }) });
     onEvent({ agent, status: "running" });
-    // Each finished model attempt is streamed right away, so the trace shows steps and fallbacks live.
+    // Each finished model attempt and note is streamed right away, so the trace shows steps and fallbacks live.
     const onModel: OnModel = (use) => {
       models.push(use);
       onEvent({ agent, status: "running", ...extra() });
     };
+    const note = (message: string) => {
+      notes.push(message);
+      onEvent({ agent, status: "running", ...extra() });
+    };
     try {
-      const r = await fn(onModel);
+      const r = await fn(onModel, note);
       onEvent({ agent, status: "done", ms: Date.now() - start, count: count(r), ...extra() });
       return r;
     } catch (e) {
@@ -72,7 +83,11 @@ export async function runPipeline(
 
   const [edits, issues, structured] = await Promise.allSettled([
     step("editor", (onModel) => editor(blocks, analysis, lang, onModel), (r) => r.length),
-    step("consistency", (onModel) => consistency(blocks, analysis, lang, onModel, options.knowledgeBase), (r) => r.length),
+    step(
+      "consistency",
+      (onModel, note) => consistency(blocks, analysis, lang, onModel, note, options.knowledgeBase),
+      (r) => r.length,
+    ),
     step("structurer", (onModel) => structurer(blocks, analysis, onModel, options.fields), (r) => Object.keys(r.fields).length),
   ]).then((rs) => [valueOrNull(rs[0]), valueOrNull(rs[1]), valueOrNull(rs[2])] as const);
 

@@ -22,6 +22,7 @@ npm run dev                        # http://localhost:3000
 | `npm run dev` | Demo app with "Load example" |
 | `npm run pipeline -- [file.md]` | Runs the agents on a file (default: the festival fixture) and prints every result |
 | `npm run build-kb` | Rebuilds `data/kb-index.json` from `knowledge/*.md` (run after editing the knowledge base; commit the result) |
+| `npm run eval` | Runs the pipeline on every `fixtures/*.md` and grades it against its `*.expected.md` answer key (sections "Expected findings" and "Must NOT flag", matched by an LLM judge): found / missed / false positives, precision, recall |
 | `npm test` | Tests for the code-only logic (no API calls) |
 | `npm run build` | Production build |
 
@@ -97,7 +98,7 @@ Otherwise the response is a stream of **NDJSON** (`application/x-ndjson`): one J
 {"type":"error","error":"…"}        // last line if the whole run failed (empty document, Analyst failed)
 ```
 
-`agent` is one of `analyst`, `editor`, `consistency`, `structurer`, `reporter`. `models` lists every model attempt per step: when a call times out, is rate-limited or returns invalid JSON, the next model in the routing table (`lib/models.ts`) is tried. The `result` object:
+`agent` is one of `analyst`, `editor`, `consistency`, `structurer`, `reporter`. `notes` carries decisions worth showing, e.g. `"Knowledge base not applicable to this document (…)"` when the reference documents are about another subject and the knowledge-base check is skipped. `models` lists every model attempt per step: when a call times out, is rate-limited or returns invalid JSON, the next model in the routing table (`lib/models.ts`) is tried. The `result` object:
 
 ```ts
 type AnalyzeResult = {

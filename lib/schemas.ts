@@ -26,6 +26,7 @@ export const DOC_TYPES = [
   "article",
   "report",
   "letter",
+  "email",
   "product_sheet",
   "procedure",
   "other",
@@ -83,7 +84,24 @@ export const kbJudgeSchema = z.object({
   ),
 });
 
-export const checklistSchema =z.object({ fields: z.array(z.string()) });
+export const kbGateSchema = z.object({
+  sources: z.array(
+    z.object({
+      source: z.string().describe("the reference source name, exactly as given"),
+      applies: z.boolean(),
+      reason: z.string().describe("one short sentence"),
+    }),
+  ),
+});
+
+// Eval judge (scripts/eval.ts): which findings match which expected / must-NOT items.
+export const evalJudgeSchema = z.object({
+  expected: z.array(z.object({ item: z.string(), foundBy: z.array(z.string()).describe("ids of matching findings") })),
+  mustNot: z.array(z.object({ item: z.string(), violatedBy: z.array(z.string()).describe("ids of findings that do it") })),
+});
+export type EvalJudgement = z.infer<typeof evalJudgeSchema>;
+
+export const checklistSchema = z.object({ fields: z.array(z.string()) });
 export const missingSchema = z.object({
   missing: z.array(
     z.object({

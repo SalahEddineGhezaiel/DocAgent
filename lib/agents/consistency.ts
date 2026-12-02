@@ -7,6 +7,7 @@ import type { EmbeddedChunk } from "../rag/chunk.ts";
 import {
   checklistSchema,
   factsSchema,
+  kbGateSchema,
   kbJudgeSchema,
   missingSchema,
   type Analysis,
@@ -43,7 +44,16 @@ A value within an allowed limit is NOT a conflict. Ignore excerpts that do not a
 For each finding return: factIndex, kind, severity, description (state the document's value and what the reference says), kbIds (the supporting excerpt ids, without "kb:").
 Write the descriptions in the output language.`;
 
+const KB_GATE_SYSTEM = `You decide whether reference documents (rules, policies) apply to a document.
+For each reference source, answer applies = true only if it governs or describes the same subject as the document: the same event, organization, product or activity.
+Sharing generic words (registration, deadline, budget, age) is NOT enough: rules for one event or organization do not apply to a different one.`;
+
 const KB_TOP_K = 3;
+// Gate 1: a source whose best chunk is less similar than this to every fact is not about this document.
+// Measured with `npm run eval`: festival notes 0.78, an unrelated French email sharing words like
+// "inscription" 0.73. Similarity alone cannot separate same-language documents, so this only drops
+// clearly unrelated ones cheaply; the LLM gate (gate 2) makes the real decision.
+const KB_MIN_SIMILARITY = 0.6;
 
 // Expected fields per document type; the LLM proposes a checklist only for "other".
 export const CHECKLISTS: Record<Exclude<DocType, "other">, string[]> = {
@@ -95,7 +105,13 @@ export const CHECKLISTS: Record<Exclude<DocType, "other">, string[]> = {
     "what to do when something goes wrong",
     "version or last update date",
   ],
+  email: ["subject", "greeting", "clear request or purpose", "signature or sender name"],
 };
+
+// Fields the missing-info check must not ask for: an email's recipient and send date live in its headers.
+const NOT_EXPECTED: Partial<Record<DocType, string[]>> = { email: ["recipient", "send date"] };
+// Short correspondence: a missing detail is a minor problem, never a high-severity one.
+const LOW_SEVERITY_MISSING = new Set<DocType>(["letter", "email"]);
 
 const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
 
@@ -136,15 +152,19 @@ async function findMissing(blocks: Block[], analysis: Analysis, outputLanguage: 
         ).fields
       : CHECKLISTS[analysis.docType];
 
+  const notExpected = NOT_EXPECTED[analysis.docType];
   const output = await generateStructured(MODELS.consistency, "missing", onModel, {
     system: MISSING_SYSTEM,
-    prompt: `Output language: ${outputLanguage}\nExpected fields: ${checklist.join("; ")}\n\n${formatBlocks(blocks)}`,
+    prompt:
+      `Output language: ${outputLanguage}\nExpected fields: ${checklist.join("; ")}\n` +
+      (notExpected ? `Never report these, they are not part of this kind of document: ${notExpected.join("; ")}\n` : "") +
+      `\n${formatBlocks(blocks)}`,
     schema: missingSchema,
   });
   const ids = new Set(blocks.map((b) => b.id));
   return output.missing.map((m) => ({
     kind: "missing",
-    severity: m.severity,
+    severity: LOW_SEVERITY_MISSING.has(analysis.docType) ? "low" : m.severity,
     description: m.description,
     blockIds: m.blockIds.filter((id) => ids.has(id)),
     evidence: [],
@@ -185,11 +205,61 @@ export function toKbIssues(findings: KbFinding[], facts: Fact[], hits: Hit[][]):
   });
 }
 
-// Step 4 (RAG): retrieve the top-3 reference chunks per fact, then one LLM call judges all facts at once.
-async function checkAgainstKb(facts: Fact[], kb: EmbeddedChunk[], outputLanguage: string, onModel: OnModel): Promise<Issue[]> {
+/** Gate 1: the best similarity per reference source, and the sources at or above the threshold. */
+export function sourcesAboveThreshold(hits: Hit[][], min: number) {
+  const best = new Map<string, number>();
+  for (const h of hits.flat()) best.set(h.source, Math.max(best.get(h.source) ?? -1, h.score));
+  return { best, candidates: [...best].filter(([, score]) => score >= min).map(([source]) => source) };
+}
+
+// Gate 2: one LLM yes/no per candidate source, from the document's subject and each source's opening.
+async function applicableSources(
+  candidates: string[],
+  kb: EmbeddedChunk[],
+  blocks: Block[],
+  analysis: Analysis,
+  onModel: OnModel,
+): Promise<Set<string>> {
+  const sources = candidates.map((source) => {
+    const chunks = kb.filter((c) => c.source === source);
+    return `### ${source}\nSections: ${chunks.map((c) => c.text.split("\n\n")[0]).join(" | ")}\nStart: ${chunks[0].text.slice(0, 600)}`;
+  });
+  const output = await generateStructured(MODELS.consistency, "kb-gate", onModel, {
+    system: KB_GATE_SYSTEM,
+    prompt:
+      `Document type: ${analysis.docType}\nTopics: ${analysis.topics.join(", ")}\nDocument start:\n` +
+      formatBlocks(blocks).slice(0, 1500) +
+      `\n\nReference sources:\n${sources.join("\n\n")}`,
+    schema: kbGateSchema,
+  });
+  return new Set(output.sources.filter((s) => s.applies && candidates.includes(s.source)).map((s) => s.source));
+}
+
+// Step 4 (RAG): retrieve the top-3 reference chunks per fact; if the knowledge base applies to this
+// document (similarity gate + LLM gate), one LLM call judges all facts at once against the applicable sources.
+async function checkAgainstKb(
+  facts: Fact[],
+  kb: EmbeddedChunk[],
+  blocks: Block[],
+  analysis: Analysis,
+  outputLanguage: string,
+  onModel: OnModel,
+  note: (message: string) => void,
+): Promise<Issue[]> {
   if (!facts.length || !kb.length) return [];
   const queries = await embedQueries(facts.map((f) => `${f.entity} — ${f.attribute}: ${f.value}`));
-  const hits = queries.map((q) => search(kb, q, KB_TOP_K));
+  const allHits = queries.map((q) => search(kb, q, KB_TOP_K));
+
+  const { best, candidates } = sourcesAboveThreshold(allHits, KB_MIN_SIMILARITY);
+  const scores = [...best].map(([s, v]) => `${s} ${v.toFixed(2)}`).join(", ");
+  const applicable = candidates.length ? await applicableSources(candidates, kb, blocks, analysis, onModel) : new Set();
+  if (!applicable.size) {
+    note(`Knowledge base not applicable to this document (best similarity: ${scores}; threshold ${KB_MIN_SIMILARITY})`);
+    return [];
+  }
+  note(`Knowledge base applies: ${[...applicable].join(", ")} (best similarity: ${scores})`);
+  // Only chunks from sources that passed both gates can be shown to the judge or cited.
+  const hits = allHits.map((hs) => hs.filter((h) => applicable.has(h.source)));
 
   const excerpts = new Map(hits.flat().map((h) => [h.id, h.text]));
   const prompt =
@@ -197,7 +267,9 @@ async function checkAgainstKb(facts: Fact[], kb: EmbeddedChunk[], outputLanguage
     [...excerpts].map(([id, text]) => `[kb:${id}]\n${text}`).join("\n\n") +
     `\n\nFacts:\n` +
     facts
-      .map((f, i) => `${i}. [${f.blockId}] ${f.entity} — ${f.attribute}: ${f.value} (excerpts: ${hits[i].map((h) => `kb:${h.id}`).join(", ")})`)
+      .map((f, i) => ({ f, i }))
+      .filter(({ i }) => hits[i].length)
+      .map(({ f, i }) => `${i}. [${f.blockId}] ${f.entity} — ${f.attribute}: ${f.value} (excerpts: ${hits[i].map((h) => `kb:${h.id}`).join(", ")})`)
       .join("\n");
   const output = await generateStructured(MODELS.consistency, "kb-judge", onModel, { system: KB_SYSTEM, prompt, schema: kbJudgeSchema });
   return toKbIssues(output.findings, facts, hits);
@@ -208,6 +280,7 @@ export async function consistency(
   analysis: Analysis,
   outputLanguage: string,
   onModel: OnModel,
+  note: (message: string) => void,
   extraKbDocs: { name: string; text: string }[] = [],
 ): Promise<Issue[]> {
   const [facts, missing, kb] = await Promise.all([
@@ -215,6 +288,6 @@ export async function consistency(
     findMissing(blocks, analysis, outputLanguage, onModel),
     knowledgeBaseWith(extraKbDocs),
   ]);
-  const kbIssues = await checkAgainstKb(facts, kb, outputLanguage, onModel);
+  const kbIssues = await checkAgainstKb(facts, kb, blocks, analysis, outputLanguage, onModel, note);
   return [...findContradictions(facts), ...missing, ...kbIssues];
 }

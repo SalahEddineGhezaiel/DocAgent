@@ -3,7 +3,39 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ingest } from "../lib/ingest.ts";
-import { findContradictions, toKbIssues } from "../lib/agents/consistency.ts";
+import { findContradictions, sourcesAboveThreshold, toKbIssues } from "../lib/agents/consistency.ts";
+import { scoreEval } from "../lib/eval.ts";
+
+test("sourcesAboveThreshold keeps the best score per source and the sources that reach the threshold", () => {
+  const hit = (source: string, score: number) => ({ id: `${source}#1`, source, text: "", embedding: [], score });
+  const { best, candidates } = sourcesAboveThreshold([[hit("rules", 0.55), hit("faq", 0.4)], [hit("rules", 0.72)]], 0.6);
+  assert.deepEqual([...best], [["rules", 0.72], ["faq", 0.4]]);
+  assert.deepEqual(candidates, ["rules"]);
+  assert.deepEqual(sourcesAboveThreshold([[hit("rules", 0.5)]], 0.6).candidates, []);
+});
+
+test("scoreEval counts found/missed/false positives, ignores made-up ids, forbidden findings never match", () => {
+  const score = scoreEval(
+    {
+      expected: [
+        { item: "spelling accueilera", foundBy: ["e0", "e9"] }, // e9 does not exist
+        { item: "budget contradiction", foundBy: ["i0"] },
+        { item: "festival date missing", foundBy: [] },
+        { item: "deadline vs rules", foundBy: ["i2"] }, // but i2 is also forbidden
+      ],
+      mustNot: [
+        { item: "budget vs 2 000 € cap", violatedBy: ["i2"] },
+        { item: "owners missing", violatedBy: [] },
+      ],
+    },
+    ["e0", "i0", "i1", "i2"],
+  );
+  assert.equal(score.expected, 4);
+  assert.equal(score.found, 2);
+  assert.deepEqual(score.missed, ["festival date missing", "deadline vs rules"]);
+  assert.deepEqual(score.falsePositives, ["i1", "i2"]);
+  assert.deepEqual(score.mustNotHits, ["budget vs 2 000 € cap"]);
+});
 import { qualityScore } from "../lib/score.ts";
 import { keepsFacts } from "../lib/agents/editor.ts";
 import { applyEdits } from "../lib/apply-edits.ts";

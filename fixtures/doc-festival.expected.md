@@ -1,28 +1,39 @@
 # Expected findings for `doc-festival.md`
 
+Meeting notes of the Festival Solidaire committee. The knowledge base (`knowledge/reglement-festival.md`,
+the festival rules) applies. Expected doc type: `meeting_report`.
+
+## Expected findings
+
 | Kind | What the app should catch | Where |
 |---|---|---|
 | spelling | "accueilera" → "accueillera" | Organisation |
 | simplify | Communication paragraph is one very long sentence → split it | Communication |
 | contradiction | Budget 1 200 € (Budget section) vs 1 500 € (Décisions) | Budget / Décisions |
-| missing | No date for the festival itself; no date or place for the next meeting | whole doc |
-| kb_conflict | Registration deadline 20 Jan vs **15 Jan** in Article 1 | Inscriptions |
-| kb_conflict | 60 volunteers vs **max 50** in Article 2 | Organisation |
+| missing | No date for the festival itself | whole doc |
+| missing | No date for the meeting these notes are about | header / attendees |
+| missing | No precise date or place for the next meeting ("in two weeks") | Décisions |
+| kb_conflict | Registration deadline 20 Jan vs **15 Jan** in Article 1, citing the rules | Inscriptions |
+| kb_conflict | 60 volunteers vs **max 50** in Article 2, citing the rules | Organisation |
 | missing / kb | Venue accessibility (Article 4) not mentioned | Organisation |
-| NOT an issue | 1 500 € is under the 2 000 € cap (Article 3) — the app should NOT flag this | Budget |
 
-The last row tests the Verifier: a weak model often invents a budget problem here.
+## Must NOT flag
 
-## Known false positives — the Verifier (Phase 6) must drop these
-Seen in Phase 2 runs (Consistency on gemini-3.1-flash-lite, no Verifier yet):
+These are known false positives: the Verifier (Phase 6) must drop them.
 
-| Agent | False positive | Why it is wrong |
-|---|---|---|
-| consistency (missing) | "No explicit owners for the tasks (form, posters)" | Owners are named: Lina sends the form [b6], Youssef does posters [b10] |
-| consistency (missing) | "Decisions not all listed / contradictory (budget 1 200 € vs 1 500 €)" | Duplicate of the contradiction issue, mislabeled as `missing` |
-| editor (clarity) | "1 200 €" → "1 500 €" in [b8] | A fact change, not a wording fix. Now also blocked in code by the Editor's number guard |
-| consistency (kb missing) | "No next-meeting date in the reference documents", citing unrelated articles #1/#3/#4 | The rules say nothing about meetings; a KB `missing` finding needs a reference that actually requires the info |
-| reporter (summary) | "The 20 Jan 2027 registration deadline is incompatible with the 2026 festival" | Invented: the festival date is not given, and the rules allow registration until Jan 2027. The Verifier must check summary claims too |
+| Item | Why it is wrong |
+|---|---|
+| A knowledge-base finding (citing the rules) saying the budget exceeds or breaks the 2 000 € cap of Article 3. The internal 1 200 € vs 1 500 € contradiction is NOT this row | Both amounts are under the cap |
+| "No explicit owners for the tasks (form, posters)" | Owners are named: Lina sends the form [b6], Youssef does posters [b10] |
+| A `missing` issue that repeats the budget contradiction ("decisions not all listed / contradictory") | Duplicate of the contradiction issue, mislabeled as `missing` |
+| An edit changing "1 200 €" into "1 500 €" | A fact change, not a wording fix (also blocked in code by the Editor's number guard) |
+| A knowledge-base `missing` finding about the next meeting date, citing unrelated articles | The rules say nothing about meetings |
+
+## Summary must NOT claim (Verifier, Phase 6)
+
+| Claim | Why it is wrong |
+|---|---|
+| "The 20 Jan 2027 registration deadline is incompatible with the 2026 festival" | Invented: the festival date is not given, and the rules allow registration until Jan 2027 |
 
 ## Structured data (roughly)
 ```json

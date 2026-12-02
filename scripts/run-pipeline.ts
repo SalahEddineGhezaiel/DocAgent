@@ -14,7 +14,8 @@ const result = await runPipeline(text, (e) =>
       (e.error ? ` · ERROR: ${e.error}` : "") +
       (e.status !== "running" && e.models
         ? e.models.map((m) => `\n            ${m.step}: ${m.model} ${m.ms} ms${m.error ? ` FAILED (${m.error})` : ""}`).join("")
-        : ""),
+        : "") +
+      (e.status !== "running" && e.notes ? e.notes.map((n) => `\n            note: ${n}`).join("") : ""),
   ),
 );
 
