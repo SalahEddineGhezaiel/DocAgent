@@ -32,7 +32,7 @@ export const askAnswerSchema = z.object({
   sentences: z.array(
     z.object({
       text: z.string(),
-      citations: z.array(z.string()).describe('ids of the supporting excerpts, e.g. "b4" or "kb:reglement#2"'),
+      citations: z.array(z.string()).describe('ids of the supporting excerpts, e.g. "b4" or "kb:policy#2"'),
     }),
   ),
 });

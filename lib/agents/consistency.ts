@@ -23,18 +23,18 @@ import {
 const FACTS_SYSTEM = `You extract facts from a document split into blocks, each prefixed with its id like [b1].
 Extract every checkable claim: amounts, quantities, dates, deadlines, durations, places, people and their roles, decisions.
 For each fact return:
-- entity: the specific thing described, a short lowercase name in the document's language (e.g. "stand d'accueil", "festival", "offre d'emploi"). Never a generic category ("tâche", "décision", "action", "point") shared by different things: two different tasks are two different entities
-- attribute: the property, a short lowercase name in the document's language (e.g. "budget", "date", "nombre de bénévoles")
+- entity: the specific thing described, a short lowercase name in the document's language (e.g. "project alpha", "main hall", "job offer"). Never a generic category ("task", "decision", "action", "item") shared by different things: two different tasks are two different entities
+- attribute: the property, a short lowercase name in the document's language (e.g. "budget", "date", "number of participants")
 - value: the value as written in the text
 - normalizedValue: the same value in a canonical form, so equal values written differently compare equal: dates as YYYY-MM-DD (YYYY-MM or YYYY if partial), amounts as a plain number and ISO currency code ("1 250 €" and "1250 euros" → "1250 EUR"), counts as a plain number ("60"), durations as a number and English unit ("6 months"), anything else in lowercase as written
 - blockId: the block it comes from
 - singleValued: true if the attribute can only have one value at a time (age, date, deadline, amount, price, count, duration, place); false if it naturally has several values (skills, tools, languages, attendees, topics, tasks, items of a list). For a multi-valued attribute, return one fact per value.
 IMPORTANT: whenever two facts describe the same property of the same thing (even in different sections, even if the values differ), use exactly the same entity and attribute strings, so they can be compared.
-When a value is tied to a specific period (a year, a quarter, a season), put the period in the attribute (e.g. "nombre d'adhérents en 2025").`;
+When a value is tied to a specific period (a year, a quarter, a season), put the period in the attribute (e.g. "number of members in 2025").`;
 
 const CANONICAL_SYSTEM = `You normalize the names of facts extracted from one document so they can be compared.
 You receive numbered (entity | attribute) pairs. Give each pair a canonical entity and a canonical attribute, short and lowercase, in the document's language.
-Pairs that name the same property of the same thing must get exactly the same canonical names, even if worded differently (e.g. "membres" and "nombre d'adhérents" of the same association).
+Pairs that name the same property of the same thing must get exactly the same canonical names, even if worded differently (e.g. "members" and "number of members" of the same organization).
 Never merge different things: different people, projects, sites, products, or different periods (a 2025 figure and a 2026 figure stay separate). When unsure, keep the pairs separate.`;
 
 const CHECKLIST_SYSTEM = `From a document's topics and section titles, infer what kind of document it is and list the fields a complete document of that kind is expected to contain (6 to 10 short field names, in English).`;
@@ -145,7 +145,7 @@ export function applyCanonicalNames(facts: Fact[], canonical: CanonicalPair[]): 
   });
 }
 
-// One LLM pass so "membres" and "nombre d'adhérents" of the same thing land in one contradiction group.
+// One LLM pass so "members" and "number of members" of the same thing land in one contradiction group.
 async function canonicalizeNames(facts: Fact[], onModel: OnModel, note: (m: string) => void): Promise<Fact[]> {
   const pairs = namePairs(facts);
   if (pairs.length < 2) return facts;

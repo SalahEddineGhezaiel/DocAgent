@@ -24,6 +24,7 @@ npm run dev                        # http://localhost:3000
 | `npm run build-kb` | Rebuilds `data/kb-index.json` from `knowledge/*.md` (run after editing the knowledge base; commit the result) |
 | `npm run eval` | Runs the pipeline on every `fixtures/*.md`, one at a time, and grades it against its `*.expected.md` answer key (sections "Expected findings", "Must NOT flag" and "Ask questions", graded by an LLM judge): found / missed / false positives, precision, recall, Ask accuracy. `npm run eval -- <name>` runs only matching fixtures |
 | `npm test` | Tests for the code-only logic (no API calls) |
+| `GET /api/health` | `{ ok, keys: { gemini, groq } }`: whether each API key is set (no AI calls) |
 | `npm run build` | Production build |
 
 ## How to integrate

@@ -1,130 +1,154 @@
 # DocAgent — Project Spec
 
-> Put this file at the root of the repo. Coding agents (Claude Code, Cursor…) read it as the project brief.
+> Coding agents (Claude Code, Cursor…) read this file as the project brief. It describes what is built; keep it in step with the code.
 
 ## Goal
-A web app where a user gives a document (paste text or upload .md/.txt/.pdf/.docx) and gets back:
+A web app where a user gives a document (paste text or upload .md/.txt; .pdf/.docx planned) and gets back:
 1. **Analysis** — doc type, language, audience, sections
 2. **Improvements** — spelling/grammar fixes and simplified rewrites, accept/reject each
 3. **Consistency report** — internal contradictions, missing info, and conflicts with reference documents (RAG)
 4. **Structured data** — key information extracted as JSON + shown as a table
-5. **Summary & export** — short summary, export to Markdown / JSON / PDF
-6. **Ask the document** — Q&A chat over the document + knowledge base, with citations (RAG)
+5. **Summary & export** — short summary, export to Markdown / JSON / PDF (export: phase 7)
+6. **Ask the document** — Q&A over the document + knowledge base, with citations (RAG)
 
-It must be a reusable feature: one API (`POST /api/analyze`) + one React component (`<DocAgent />`) that can be dropped into another app.
+It is a reusable feature: two API routes (`POST /api/analyze`, `POST /api/ask`) + one React component (`<DocAgent />`) that can be dropped into another app. README.md ("How to integrate") documents the props and the request/response formats.
 
 ## Stack (do not change without asking)
-- Next.js (App Router) + TypeScript (strict) + Tailwind + shadcn/ui
-- Vercel AI SDK (`ai`) with providers `@ai-sdk/google` (Gemini) and `@ai-sdk/groq`
-- `zod` for every LLM output (`generateObject` / `streamObject`)
-- Embeddings: Gemini embedding model via `embed` / `embedMany`; similarity via `cosineSimilarity` from `ai`
-- No LangChain, no LlamaIndex, no external vector DB for now
-- PDF: `pdfjs-dist` (or `unpdf`), DOCX: `mammoth`
-- Deploy: Vercel. API keys only in `.env.local` / Vercel env vars, never sent to the browser.
+- Next.js 16 (App Router, `cacheComponents` on) + TypeScript (strict) + Tailwind 4 + shadcn/ui (base-ui) + `sonner` for toasts
+- Vercel AI SDK v7 (`ai`) with `@ai-sdk/google` (Gemini) and `@ai-sdk/groq`
+- `zod` for every LLM output, through `generateText` + `Output.object` (the v7 replacement for `generateObject`)
+- Embeddings: `gemini-embedding-001` via `embedMany`; similarity via `cosineSimilarity` from `ai`
+- No LangChain, no LlamaIndex, no external vector DB
+- PDF: `pdfjs-dist` (or `unpdf`), DOCX: `mammoth` (not installed yet)
+- Scripts and tests run TypeScript with Node's built-in type stripping (`node --experimental-strip-types`), so files under `lib/` import each other with explicit `.ts` extensions
+- Deploy: Vercel. API keys only in `.env.local` / Vercel env vars (`GEMINI_API_KEY`, `GROQ_API_KEY`), never sent to the browser
 
 ## Folder structure
 ```
 app/
-  page.tsx                  # demo page using <DocAgent />
-  api/analyze/route.ts      # runs the pipeline, streams progress events
-  api/ask/route.ts          # Q&A over doc + knowledge base
-components/docagent/        # DocAgent UI (DocumentView, FindingsList, AgentTrace, StructuredTable, ExportBar, AskPanel)
+  page.tsx                  # demo page using <DocAgent /> (the only place that knows the festival fixture)
+  api/analyze/route.ts      # runs the pipeline, streams NDJSON progress events + the result
+  api/ask/route.ts          # Q&A over document + knowledge base
+  api/health/route.ts       # reports whether the API keys are set (no AI calls)
+components/docagent/        # DocAgent, DocumentView, FindingsList, AgentTrace, StructuredTable, AskPanel, theme
 lib/
-  models.ts                 # model routing table + fallback logic
-  ingest.ts                 # file -> markdown -> blocks
+  models.ts                 # model ids, routing table, callWithFallback, generateStructured
+  ingest.ts                 # markdown/text -> blocks (b1, b2…); formatBlocks for prompts
+  orchestrator.ts           # runPipeline: agents, trace events, verifier, score
+  ask.ts                    # Ask: retrieval, KB gate, grounded answer
+  schemas.ts                # all zod schemas and shared types
+  score.ts                  # quality score (pure, shared with the UI)
+  apply-edits.ts            # applies accepted edits to a block (pure, shared with the UI)
+  eval.ts                   # eval judges and scoring
   rag/chunk.ts              # chunking
-  rag/store.ts              # in-memory vector store (load kb-index.json, search)
-  agents/analyst.ts
-  agents/editor.ts
-  agents/consistency.ts
-  agents/structurer.ts
-  agents/verifier.ts
-  agents/reporter.ts
-  orchestrator.ts
-  schemas.ts                # all zod schemas
-knowledge/                  # reference docs (.md) = the RAG knowledge base
+  rag/embed.ts              # embeddings with cache (memory; disk in dev)
+  rag/store.ts              # loads data/kb-index.json, cosine top-k search
+  rag/gate.ts               # knowledge-base relevance gate (shared by Consistency and Ask)
+  agents/{analyst,editor,consistency,structurer,verifier,reporter}.ts
+knowledge/                  # reference docs (.md) = the knowledge base
+data/kb-index.json          # generated by npm run build-kb, committed
 scripts/build-kb.ts         # chunks + embeds knowledge/ -> data/kb-index.json
-data/kb-index.json          # generated, committed
-fixtures/                   # test documents with planted errors
+scripts/run-pipeline.ts     # npm run pipeline: runs the agents on one file, prints everything
+scripts/eval.ts             # npm run eval: grades every fixture against its answer key
+fixtures/                   # test documents + *.expected.md answer keys
+tests/logic.test.ts         # npm test: code-only logic, no API calls
 ```
 
 ## Core idea: blocks with IDs
-`ingest.ts` converts any input to Markdown, then splits it into blocks (paragraphs / list items / headings), each with an id: `b1, b2, …`.
-Every agent receives the blocks as `[b1] text…` and every finding MUST reference `blockId`s. The UI uses these ids to highlight text.
+`ingest.ts` splits the input into blocks (headings / paragraphs / list items), each with an id `b1, b2, …`.
+Every agent receives the blocks as `[b1] text`, with headings marked `## ` and list items `- `. Every finding references `blockId`s, and the UI uses them to highlight text and to scroll between findings, the document and Ask citations.
 
 ## Pipeline (orchestrator.ts)
 ```
 ingest → Analyst
-      → in parallel: Editor | Consistency (with RAG) | Structurer
-      → Verifier (removes weak / unsupported findings)
-      → Reporter (summary + quality score)
+      → in parallel (Promise.allSettled): Editor | Consistency (with KB check) | Structurer
+      → Verifier (each finding checked by the other model family)
+      → score (code) → Reporter → summary check (Verifier) → regenerate once if unsupported
 ```
-- Use `Promise.allSettled` for the parallel step: one agent failing must not crash the run; show it as failed in the trace.
-- Stream progress events to the UI (`{agent, status: "running"|"done"|"failed", ms, count}`) so the user sees the agents working.
-- Set `export const maxDuration` on the route high enough for the pipeline.
+- One agent failing never crashes the run; it shows as failed in the trace. An Analyst failure ends the run (everything needs the analysis).
+- Progress events stream as NDJSON: `{agent, status, ms, count, models[], notes[]}`. `models` lists every model attempt per step (failed ones with `error`), `notes` carries decisions such as "Knowledge base not applicable to this document".
+- The score is `{status: "complete", before, afterEdits}` or `{status: "incomplete", failedAgents}` when Editor or Consistency failed: never a falsely high number.
+- `maxDuration`: 300 s on /api/analyze, 120 s on /api/ask.
 
 ## Agents (each = one function, one prompt, one zod schema)
-- **Analyst** → `{ docType, language, audience, sections: [{title, blockIds}], readingLevel, topics[] }`
-- **Editor** → `{ edits: [{ blockId, kind: "spelling"|"grammar"|"clarity"|"simplify", original, suggestion, reason }] }`
-  - `original` must be an exact substring of the block (validate in code; drop edits that fail).
-- **Consistency** → `{ issues: [{ kind: "contradiction"|"missing"|"kb_conflict", severity: "low"|"medium"|"high", description, blockIds[], evidence[], kbSources[] }] }`
-  - Step 1: extract facts `{ entity, attribute, value, blockId }` with the LLM.
-  - Step 2: group facts by entity+attribute **in code**; differing values = contradiction (no LLM needed).
-  - Step 3: missing info = compare against a checklist of expected fields for the detected `docType` (LLM proposes the checklist if unknown).
-  - Step 4 (RAG): for each fact, retrieve top-3 knowledge-base chunks; LLM judges whether the fact conflicts; cite chunk ids in `kbSources`.
-- **Structurer** → `{ schemaName, fields: Record<string, string|number|string[]|null> }` — fields chosen from the docType.
-- **Verifier** → receives all findings + the blocks (+ kb chunks); returns ids of findings to keep with a `confidence` 0–1. Drop below 0.6. Ideally run it on a *different model* than the one that produced the findings.
-- **Reporter** → `{ tldr, summary, keyPoints[] }` + a quality score computed **in code**: start at 100, subtract weighted issues/edits (high=10, medium=5, low=2), floor 0. Show score before and after accepting edits.
-
-## RAG
-Two uses:
-1. **Knowledge base check** (Consistency step 4): documents in `knowledge/` are chunked (~500 tokens, 50 overlap, split on headings/paragraphs first), embedded once by `scripts/build-kb.ts`, saved to `data/kb-index.json` (`{id, source, text, embedding}[]`). At runtime `store.ts` loads the JSON and does cosine-similarity top-k search in memory.
-2. **Ask the document** (`/api/ask`): the uploaded document's blocks are embedded on the fly (per request), merged with the KB index, top-k retrieved, answer generated **with citations** (`[b4]`, `[kb:reglement#2]`). If nothing relevant is retrieved, answer "not found in the document or knowledge base".
-- Users can also upload extra reference docs in the UI → embedded on the fly for that session.
+- **Analyst** → `{ docType, language, audience, sections, readingLevel, topics }`. `docType` is an enum: meeting_report, form, article, report, letter, email, product_sheet, procedure, other.
+- **Editor** → `{ edits: [{ blockId, kind, original, suggestion, reason }] }`. Code drops an edit unless `original` is an exact substring of its block, and drops any edit whose numbers/dates differ from the original (`keepsFacts`). The prompt forbids changing facts or meaning and edits on clear text.
+- **Consistency** → `{ issues: [{ kind: contradiction|missing|kb_conflict, severity, description, blockIds, evidence, kbSources }] }`
+  1. Facts `{ entity, attribute, value, normalizedValue, blockId, singleValued }` extracted by the LLM. Entities are specific things, never generic categories; a period goes into the attribute.
+  2. One LLM pass maps differently-named entity/attribute pairs to canonical names (never merging different things or periods).
+  3. Contradictions **in code**: same canonical entity+attribute, single-valued, different `normalizedValue` (ISO dates, "1250 EUR"…) in different blocks. Lists (tools, attendees…) and values within one block are never contradictions.
+  4. Missing info: the model goes through a predefined checklist per docType (LLM-made only for "other") field by field: present / vague / absent, with a quote. Code keeps only checklist fields and only "vague" claims whose quote is in the document. A year alone is a vague date when a day is needed. Missing severity is capped at low for letters and emails. A "missing" item about the same subject as a contradiction is dropped in code.
+  5. KB check (RAG): top-3 chunks per fact, relevance gate (below), then one LLM call judges all facts; code keeps only findings citing chunks actually retrieved for that fact. A KB-check failure (e.g. embedding quota) becomes a trace note, not an agent failure.
+- **Structurer** → `{ schemaName, fields }`, keys chosen from the docType, or exactly the keys passed in the `fields` option.
+- **Verifier** → `{ verdicts: [{ id, keep, confidence, reason }] }`. Findings produced by Groq are judged by Gemini and vice versa (with fallback). Dropped when `keep` is false or confidence < 0.6. Targets duplicates, meaning-changing edits, "missing" items that are present, findings the cited reference does not support. Guards in code: contradictions proven in code are never dropped; a finding without a verdict is kept; if the Verifier fails, findings stay and the UI says they are unverified. It also checks the Reporter's tldr/summary/key points: unsupported key points are removed, and the summary is regenerated once when the tldr or summary is unsupported. Removed items are returned as `result.removed` and listed in the UI ("Verifier: N removed").
+- **Reporter** → `{ tldr, summary, keyPoints }`, told which checks failed. The quality score is computed in code (`lib/score.ts`): 100 minus high=10, medium=5, low=2 per issue, edits count as low, floor 0.
 
 ## Model routing (lib/models.ts)
-A table maps each agent to an ordered list of models (first = preferred, others = fallback on error / rate limit):
+Model ids live ONLY in this file. Current free-tier models:
+`groqFast` = `openai/gpt-oss-20b`, `groqBig` = `openai/gpt-oss-120b`, `geminiFlash` = `gemini-3.1-flash-lite`, `geminiEmbedding` = `gemini-embedding-001` (768 dims).
 ```ts
-analyst:     [groqFast, geminiFlash]
-editor:      [geminiFlash, groqFast]
-consistency: [geminiFlash, groqBig]
-structurer:  [geminiFlash, groqFast]
-verifier:    [groqBig, geminiFlash]     // different family from consistency
-reporter:    [groqFast, geminiFlash]
-embeddings:  [geminiEmbedding]
+analyst:           [groqFast, geminiFlash]
+editor:            [groqFast, geminiFlash]
+consistency:       [groqBig, geminiFlash]   // facts, names, missing info, KB gate, KB judge
+structurer:        [groqFast, geminiFlash]
+reporter:          [groqFast, geminiFlash]
+verifierForGroq:   [geminiFlash, groqBig]   // judges what Groq produced
+verifierForGemini: [groqBig, geminiFlash]   // judges what Gemini produced
+ask:               [groqBig, geminiFlash]   // /api/ask: KB gate + answer
+evalJudge:         [groqBig, geminiFlash]   // npm run eval only
+embeddings:        geminiEmbedding
 ```
-- Model ids live ONLY in this file (check current free model names in each provider console).
-- `callWithFallback(agentName, fn)` tries each model in order, logs which one answered; the trace shows the model used per agent.
-- If a model doesn't support structured output well, fall back to the next.
+- `generateStructured(models, step, onModel, {system, prompt, schema})` runs one zod-validated call through `callWithFallback`: a timeout (60 s per call), rate limit, invalid JSON or schema mismatch moves on to the next model. Every attempt is reported to the trace.
+- Free-tier limits seen so far: Gemini text 500 requests/day, Gemini embeddings 1 000 texts/day, Groq per-minute token limits (fallbacks cover them).
+
+## RAG
+- **Knowledge base**: `knowledge/*.md`, chunked one chunk per heading section (prefixed with its heading path; sections over ~500 tokens split on paragraphs with ~50 tokens overlap), ids `source#n`, embedded by `npm run build-kb` into `data/kb-index.json` (`{id, source, text, embedding}[]`), bundled with the app and searched in memory.
+- **Relevance gate** (`lib/rag/gate.ts`): a source is used for a document only if (1) its best chunk reaches cosine 0.6 against the document, and (2) an LLM says it is about the same event, organization or subject. Similarity alone cannot separate same-language documents (0.78 related vs 0.73 unrelated on the fixtures), so the LLM decides.
+- **Extra reference docs**: the `knowledgeBase` prop / request field (`{name, text}[]`) is chunked and embedded per request on top of the index.
+- **Ask** (`/api/ask`): blocks embedded per document (cached with the gate result), top-5 blocks + top-3 chunks from gated sources, nothing above cosine 0.5 = "Not found in the document or knowledge base." without an LLM call. The answer is a list of sentences, each with citations (`b4`, `kb:source#n`); code drops sentences citing anything not retrieved, and no grounded sentence = "not found".
+- **Embedding cache** (`lib/rag/embed.ts`): by sha256 of model, dims, task type and text; in memory always, on disk in `.cache/embeddings/` outside production (dev, scripts, eval; gitignored). Only uncached texts are sent, deduplicated, in one `embedMany` call. Usage is printed by the scripts and logged by the API routes.
+
+### Swapping the knowledge base
+1. Put your reference documents as Markdown in `knowledge/` (remove the festival rules); use headings: each section becomes one citable chunk.
+2. Run `npm run build-kb` and commit `data/kb-index.json`. To ship without a knowledge base, set it to `[]`.
+3. Per request, extra reference docs can be passed through the `knowledgeBase` prop / API field without rebuilding.
+4. Changing the embedding model or size in `lib/models.ts` requires `npm run build-kb` (the store refuses a dimension mismatch).
 
 ## UI
 Three columns on desktop (stacked on mobile):
-- **Document**: blocks rendered, highlighted by finding (color per kind), click → scrolls to the finding
-- **Findings**: tabs Improvements / Consistency / Structured data / Summary; accept/reject per edit; "Accept all"
-- **Agent trace**: live list of agents, status, duration, model used, number of findings
-Plus: upload zone, "Load example" button (loads a fixture), export bar, Ask panel.
+- **Document**: blocks rendered, edits highlighted by kind, issue borders and chips; click → scrolls to the finding
+- **Findings**: "Verifier: N removed" (toggle to see them), tabs Improvements / Consistency / Data / Summary; accept/reject/undo per edit, "Accept all", live score
+- **Agent trace**: live per agent: status, duration, count, model per step (failed attempts in red), notes
+Plus: textarea + .md/.txt upload/drop, "Load example" buttons (`examples` prop), Ask panel. Export bar: phase 7.
+Props: `knowledgeBase`, `fields`, `language` (explanations and summary; edits stay in the document's language), `theme` (CSS colors), `examples`, `className`.
 
-## Export
-- Markdown report (corrected text + issues + summary + structured data)
-- JSON (full result)
-- PDF via print stylesheet (`window.print()` on a report view)
-- Bonus: DOCX via `docx` package
+## Commands
+| Command | What it does |
+|---|---|
+| `npm run dev` / `npm run build` | Next.js dev server / production build |
+| `npm test` | Code-only tests (no API calls) |
+| `npm run pipeline -- [file.md]` | Runs the agents on a file (default: the festival fixture) and prints everything |
+| `npm run build-kb` | Rebuilds `data/kb-index.json` from `knowledge/` |
+| `npm run eval` | Runs every fixture, one at a time with a pause, and grades findings ("Expected findings", "Must NOT flag") and Ask answers ("Ask questions") from its `*.expected.md` with an LLM judge; prints found/missed/false positives, precision, recall, verifier removals, Ask accuracy |
+| `npm run eval -- <name>` / `-- --skip=a,b` / `-- --no-ask` | Only matching fixtures / leave some out / skip Ask (saves embeddings) |
+| `GET /api/health` | Whether `GEMINI_API_KEY` and `GROQ_API_KEY` are set |
+
+Answer key format (`fixtures/<name>.expected.md`): sections `## Expected findings` (table: Kind, What, Where), `## Must NOT flag` (table: Item, Why), `## Ask questions` (table: Question, Expected answer; `[block]` / `[kb]` say which source must be cited, `not found` means it must refuse). Fix false positives in code or prompts with general rules, never by hard-coding fixture text.
 
 ## Rules for the coding agent
-- Work in small steps; after each step the app must build (`npm run build`) and run.
-- Every LLM output goes through a zod schema. Never parse free text with regex.
-- Never put API keys in client code.
-- Keep prompts in the agent files as constants, in English, and tell the model to answer in the document's language.
+- Work in small steps; after each step `npm test` and `npm run build` must pass.
+- Every LLM output goes through a zod schema. Never parse model free text with regex.
+- Never put API keys in client code. Client components import server modules as types only.
+- Keep prompts in the agent files as constants, in English, with generic examples; tell the model which language to answer in.
 - Do not add libraries not listed above without asking.
-- Handle errors visibly (toast + trace), never silent failures.
+- Handle errors visibly (toast + trace notes), never silent failures.
+- Commit messages: no Co-Authored-By trailer.
 
-## Build phases & acceptance tests
-1. **Setup**: app runs, `/api/hello` calls Gemini and Groq and returns both answers.
-2. **Pipeline v1**: paste `fixtures/doc-festival.md` → Analyst + Editor + Consistency (no RAG) + Structurer + Reporter return valid JSON. Must catch: the spelling errors, the budget contradiction (1 200 € vs 1 500 €), the missing event date.
-3. **UI**: highlights, accept/reject, trace with timings.
-4. **RAG**: `npm run build-kb` creates `data/kb-index.json` from `knowledge/`. Consistency now also flags: deadline 20 Jan vs 15 Jan in the rules, 60 volunteers vs max 50 — with a citation to the rules chunk.
-5. **Ask**: "Quelle est la date limite d'inscription ?" → answers 15 January citing the rules, and points out the document says the 20th.
-6. **Routing + Verifier**: agents use the routing table; kill one key → fallback works; trace shows models.
-   - The Verifier must also check the Reporter's summary claims (tldr, summary, keyPoints) against the document, not just the findings: unsupported claims are removed or the summary is regenerated. This needs a check after the Reporter runs.
-   - It must drop the known false positives listed in `fixtures/doc-festival.expected.md`.
-7. **Export + deploy**: exports work; deployed on Vercel with env vars.
+## Build phases & status
+1. **Setup** ✓ (`/api/hello` later replaced by `/api/health`)
+2. **Pipeline v1** ✓: spelling, the budget contradiction (1 200 € vs 1 500 €) and the missing event date on `fixtures/doc-festival.md`.
+3. **UI** ✓: highlights, accept/reject, trace with timings.
+4. **RAG** ✓: deadline 20 Jan vs 15 Jan and 60 volunteers vs max 50, citing the rules chunks; relevance gate; email doc type; eval.
+5. **Ask** ✓: "Quelle est la date limite d'inscription ?" → 15 January citing the rules, pointing out the document's 20th. Full Ask eval pending (embedding quota).
+6. **Routing + Verifier** ✓: every agent has a fallback list (invalid Groq key → all fall back to Gemini); Verifier on findings and summary claims. Pending: a full eval run after the free-tier quotas reset.
+7. **Export + deploy**: exports (Markdown, JSON, PDF via print stylesheet; bonus DOCX via `docx`); deployed on Vercel with env vars.

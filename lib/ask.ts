@@ -10,7 +10,7 @@ import { askAnswerSchema, type AskAnswer, type AskRequest, type Block } from "./
 const ASK_SYSTEM = `You answer a question about a document using ONLY the excerpts you are given: document blocks labeled [b1], [b2]… and reference excerpts labeled [kb:…] (rules or policies that apply to the document).
 - Use only what the excerpts state. Never use outside knowledge, never guess, never fill gaps.
 - If the excerpts do not contain the answer, set found to false and return no sentences.
-- Otherwise answer in 1 to 4 short sentences. Each sentence lists the ids of the excerpts that support it ("b4", "kb:reglement-festival#1") in its citations; do not write ids or the word "excerpt" in the sentence text (say "the document" or "the rules").
+- Otherwise answer in 1 to 4 short sentences. Each sentence lists the ids of the excerpts that support it ("b4", "kb:policy#1") in its citations; do not write ids or the word "excerpt" in the sentence text (say "the document" or "the rules").
 - If the document gives two different values, or the document and a reference excerpt disagree, say so and cite both.
 - Answer in the language of the question.`;
 
