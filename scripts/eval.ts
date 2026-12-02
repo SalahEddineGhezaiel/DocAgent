@@ -1,12 +1,14 @@
 // Runs the pipeline on every fixtures/*.md that has a *.expected.md answer key, has an LLM judge match
-// the findings to the key, and prints found / missed / false positives plus precision and recall.
+// the findings to the key, asks the key's "Ask questions" through the Ask feature and grades the answers.
+// Prints found / missed / false positives, precision and recall, and Ask accuracy.
 // Usage: npm run eval                 (all fixtures, one at a time)
 //        npm run eval -- email-stage  (only fixtures whose name contains "email-stage")
 import { readdir, readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
 import { runPipeline, type ProgressEvent } from "../lib/orchestrator.ts";
-import { findingsOf, judge, scoreEval, type EvalScore } from "../lib/eval.ts";
+import { ask, type AskResult } from "../lib/ask.ts";
+import { findingsOf, formatAnswer, judge, judgeAsk, parseAskQuestions, scoreEval, type EvalScore } from "../lib/eval.ts";
 
 // Fixtures run strictly one after another, with a pause so free-tier per-minute quotas can refill.
 const PAUSE_BETWEEN_FIXTURES_MS = 20_000;
@@ -15,8 +17,10 @@ const filter = process.argv[2] ?? "";
 const files = (await readdir("fixtures"))
   .filter((f) => f.endsWith(".md") && !f.endsWith(".expected.md") && f.includes(filter))
   .sort();
-const rows: { fixture: string; seconds: number; docType: string; score: EvalScore; notes: string[]; failed: string[] }[] = [];
+type Row = { fixture: string; seconds: number; docType: string; score: EvalScore; askCorrect: number; askTotal: number };
+const rows: Row[] = [];
 const crashed: string[] = [];
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 for (const [i, file] of files.entries()) {
   if (i > 0) await sleep(PAUSE_BETWEEN_FIXTURES_MS);
@@ -26,37 +30,60 @@ for (const [i, file] of files.entries()) {
     console.log(`skip ${file}: no ${keyPath}`);
     continue;
   }
+  const text = await readFile(path.join("fixtures", file), "utf8");
   process.stdout.write(`${file}: running pipeline… `);
   const start = Date.now();
   const notes: string[] = [];
   let result, judgement;
   try {
-    result = await runPipeline(await readFile(path.join("fixtures", file), "utf8"), (e: ProgressEvent) => {
+    result = await runPipeline(text, (e: ProgressEvent) => {
       if (e.status !== "running") notes.push(...(e.notes ?? []));
     });
     process.stdout.write("judging… ");
     judgement = await judge(answerKey, findingsOf(result));
   } catch (e) {
     // A whole-run failure (e.g. every model timed out on the Analyst) is reported, not fatal to the eval.
-    console.log(`ERROR: ${e instanceof Error ? e.message : String(e)}`);
+    console.log(`ERROR: ${errorText(e)}`);
     crashed.push(file);
     continue;
   }
   const seconds = (Date.now() - start) / 1000;
   const findings = findingsOf(result);
   const score = scoreEval(judgement, findings.map((f) => f.id));
+
+  // Ask questions, one at a time. A failed request counts as a wrong answer and is reported as an error,
+  // never as "not found" (which would look like a correct refusal).
+  process.stdout.write("asking… ");
+  const cases = parseAskQuestions(answerKey);
+  const answers: (AskResult | Error)[] = [];
+  for (const c of cases) answers.push(await ask({ question: c.question, text }).catch((e) => new Error(errorText(e))));
+  const answered = cases.flatMap((c, j) => (answers[j] instanceof Error ? [] : [{ c, j, a: answers[j] as AskResult }]));
+  const judged = answered.length
+    ? await judgeAsk(answered.map((x) => x.c), answered.map((x) => x.a)).catch(() => answered.map(() => ({ correct: false, reason: "judge failed" })))
+    : [];
+  const verdicts = cases.map((_, j) => {
+    const answer = answers[j];
+    return answer instanceof Error
+      ? { correct: false, reason: `ERROR: ${answer.message.slice(0, 120)}` }
+      : judged[answered.findIndex((x) => x.j === j)];
+  });
   console.log("done");
-  rows.push({ fixture: file, seconds, docType: result.analysis.docType, score, notes, failed: result.failedAgents });
+  rows.push({ fixture: file, seconds, docType: result.analysis.docType, score, askCorrect: verdicts.filter((v) => v.correct).length, askTotal: cases.length });
 
   for (const item of score.missed) console.log(`  MISSED    ${item}`);
   for (const item of score.mustNotHits) console.log(`  MUST-NOT  ${item}`);
   for (const id of score.falsePositives) console.log(`  FALSE+    ${findings.find((f) => f.id === id)!.text.slice(0, 140)}`);
+  verdicts.forEach((v, j) => {
+    const answer = answers[j];
+    const shown = answer instanceof Error ? "ERROR" : formatAnswer(answer).slice(0, 160);
+    if (!v.correct) console.log(`  ASK ✗     ${cases[j].question} → ${shown} (${v.reason})`);
+  });
   for (const n of notes) console.log(`  note      ${n}`);
   if (result.failedAgents.length) console.log(`  FAILED AGENTS: ${result.failedAgents.join(", ")}`);
 }
 
 const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)}%` : "—");
-const table = rows.map(({ fixture, seconds, docType, score: s }) => ({
+const table = rows.map(({ fixture, seconds, docType, score: s, askCorrect, askTotal }) => ({
   fixture,
   docType,
   time: `${seconds.toFixed(0)} s`,
@@ -66,17 +93,19 @@ const table = rows.map(({ fixture, seconds, docType, score: s }) => ({
   "must-NOT hits": s.mustNotHits.length,
   precision: pct(s.findings - s.falsePositives.length, s.findings),
   recall: pct(s.found, s.expected),
+  ask: `${askCorrect}/${askTotal}`,
 }));
 console.log();
 console.table(table);
 
-const sum = (f: (s: EvalScore) => number) => rows.reduce((n, r) => n + f(r.score), 0);
-const findings = sum((s) => s.findings);
+const sum = (f: (r: Row) => number) => rows.reduce((n, r) => n + f(r), 0);
+const findings = sum((r) => r.score.findings);
+const falsePos = sum((r) => r.score.falsePositives.length);
 console.log(
-  `Overall: precision ${pct(findings - sum((s) => s.falsePositives.length), findings)} ` +
-    `(${findings - sum((s) => s.falsePositives.length)}/${findings} findings expected), ` +
-    `recall ${pct(sum((s) => s.found), sum((s) => s.expected))} (${sum((s) => s.found)}/${sum((s) => s.expected)} expected items found), ` +
-    `must-NOT hits ${sum((s) => s.mustNotHits.length)}`,
+  `Overall: precision ${pct(findings - falsePos, findings)} (${findings - falsePos}/${findings} findings expected), ` +
+    `recall ${pct(sum((r) => r.score.found), sum((r) => r.score.expected))} (${sum((r) => r.score.found)}/${sum((r) => r.score.expected)} expected items found), ` +
+    `must-NOT hits ${sum((r) => r.score.mustNotHits.length)}, ` +
+    `ask ${pct(sum((r) => r.askCorrect), sum((r) => r.askTotal))} (${sum((r) => r.askCorrect)}/${sum((r) => r.askTotal)} answers correct)`,
 );
 if (crashed.length) {
   console.log(`Not graded (the run failed): ${crashed.join(", ")}`);

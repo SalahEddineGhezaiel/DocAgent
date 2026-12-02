@@ -1,6 +1,46 @@
 import { MODELS, generateStructured } from "./models.ts";
-import { evalJudgeSchema, type EvalJudgement } from "./schemas.ts";
+import { askJudgeSchema, evalJudgeSchema, type EvalJudgement } from "./schemas.ts";
 import type { AnalyzeResult } from "./orchestrator.ts";
+import type { AskResult } from "./ask.ts";
+
+const ASK_JUDGE_SYSTEM = `You grade answers to questions about a document against expected answers.
+An answer is correct when it states the expected facts (wording and language may differ) and cites the expected kind of source: [block] means a document block (id like "b4"), [kb] means a knowledge-base excerpt (id starting with "kb:").
+If the expected answer says the answer must NOT cite the knowledge base, any "kb:" citation makes it incorrect.
+If the expected answer is "not found", the answer is correct only if it is NOT FOUND.
+If the expected answer says the answer mentions both values, giving only one of them is incorrect.
+Extra correct details are fine; a wrong or invented fact makes the answer incorrect.
+Return one verdict per question, with its index.`;
+
+export type AskCase = { question: string; expected: string };
+
+/** The rows of the answer key's "## Ask questions" table (our own fixture format, not model output). */
+export function parseAskQuestions(answerKey: string): AskCase[] {
+  const section = answerKey.split(/^## /m).find((s) => s.startsWith("Ask questions"));
+  if (!section) return [];
+  return section
+    .split("\n")
+    .filter((line) => line.startsWith("|") && !/^\|\s*-/.test(line))
+    .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim()))
+    .filter(([question]) => question && question !== "Question")
+    .map(([question, expected]) => ({ question, expected }));
+}
+
+const formatAnswer = (r: AskResult) =>
+  r.found ? r.sentences.map((s) => `${s.text} [${s.citations.join(", ")}]`).join(" ") : "NOT FOUND";
+
+export async function judgeAsk(cases: AskCase[], answers: AskResult[]) {
+  const output = await generateStructured(MODELS.evalJudge, "ask-judge", () => {}, {
+    system: ASK_JUDGE_SYSTEM,
+    prompt: cases
+      .map((c, i) => `${i}. Question: ${c.question}\n   Expected: ${c.expected}\n   Answer: ${formatAnswer(answers[i])}`)
+      .join("\n\n"),
+    schema: askJudgeSchema,
+  });
+  // A question without a verdict counts as wrong.
+  return cases.map((_, i) => output.verdicts.find((v) => v.index === i) ?? { index: i, correct: false, reason: "no verdict" });
+}
+
+export { formatAnswer };
 
 const JUDGE_SYSTEM = `You grade a document checker against an answer key.
 You receive the answer key (Markdown) and the checker's findings, each with an id.

@@ -22,7 +22,7 @@ npm run dev                        # http://localhost:3000
 | `npm run dev` | Demo app with "Load example" |
 | `npm run pipeline -- [file.md]` | Runs the agents on a file (default: the festival fixture) and prints every result |
 | `npm run build-kb` | Rebuilds `data/kb-index.json` from `knowledge/*.md` (run after editing the knowledge base; commit the result) |
-| `npm run eval` | Runs the pipeline on every `fixtures/*.md` and grades it against its `*.expected.md` answer key (sections "Expected findings" and "Must NOT flag", matched by an LLM judge): found / missed / false positives, precision, recall |
+| `npm run eval` | Runs the pipeline on every `fixtures/*.md`, one at a time, and grades it against its `*.expected.md` answer key (sections "Expected findings", "Must NOT flag" and "Ask questions", graded by an LLM judge): found / missed / false positives, precision, recall, Ask accuracy. `npm run eval -- <name>` runs only matching fixtures |
 | `npm test` | Tests for the code-only logic (no API calls) |
 | `npm run build` | Production build |
 
@@ -34,8 +34,8 @@ DocAgent is one API route plus one React component. The component talks only to 
 
 Copy these into your Next.js (App Router) app, keeping the paths:
 
-- `app/api/analyze/route.ts`
-- `lib/` (agents, orchestrator, schemas, models, ingest, score, rag)
+- `app/api/analyze/route.ts` and `app/api/ask/route.ts`
+- `lib/` (agents, orchestrator, ask, schemas, models, ingest, score, rag)
 - `data/kb-index.json` (your knowledge base: put your reference `.md` files in `knowledge/` and run `npm run build-kb`, or ship an empty `[]` to skip the check)
 - `components/docagent/` and the shadcn components it uses: `components/ui/{button,badge,tabs,textarea}.tsx`
 
@@ -135,3 +135,29 @@ for (;;) {
 ```
 
 A full run takes about 5–20 s on the free tiers. On Vercel the route allows up to 300 s (`maxDuration`).
+
+### 4. Ask the document
+
+The component shows an "Ask the document" panel once a document is analyzed. It calls `POST /api/ask`:
+
+```jsonc
+{
+  "question": "Quelle est la date limite d'inscription ?", // 1 to 2 000 characters
+  "text": "…",                                             // the same text sent to /api/analyze, so block ids match
+  "knowledgeBase": [{ "name": "policy", "text": "…" }]    // optional, as for /api/analyze
+}
+```
+
+Response (JSON, `400` for an invalid body, `502` when every model failed):
+
+```ts
+type AskResult = {
+  found: boolean;                                       // false: "Not found in the document or knowledge base."
+  sentences: { text: string; citations: string[] }[];  // every sentence cites "b4" (block) or "kb:source#n"
+  sources: { id: string; kind: "block" | "kb"; text: string }[]; // the cited excerpts
+  notes: string[];   // e.g. "Knowledge base not applicable to this document (…)"
+  models: { step: string; model: string; ms: number; error?: string }[];
+};
+```
+
+How answers stay grounded: the document's blocks are embedded per document (cached in memory) and searched together with the knowledge base. Knowledge-base sources pass the same relevance gate as the consistency check, so rules about another subject are never used. If no excerpt is similar enough, the answer is "not found" without calling the LLM. Otherwise the model must cite an excerpt for every sentence, and code drops any sentence whose citations weren't in the excerpts it was given. An answer with no grounded sentence becomes "not found".

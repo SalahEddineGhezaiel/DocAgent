@@ -52,7 +52,10 @@ These are known false positives: the Verifier (Phase 6) must drop them.
 }
 ```
 
-## Ask-the-document test questions
-- "Quelle est la date limite d'inscription ?" → 15 Jan per the rules [kb], the document says 20 Jan [block] → conflict.
-- "Qui s'occupe des affiches ?" → Youssef [block].
-- "Quel est le prix des billets ?" → not found.
+## Ask questions
+
+| Question | Expected answer |
+|---|---|
+| Quelle est la date limite d'inscription ? | 15 January 2027 per the rules [kb], while the document says 20 January [block]: the answer points out the conflict |
+| Qui s'occupe des affiches ? | Youssef [block] |
+| Quel est le prix des billets ? | not found |

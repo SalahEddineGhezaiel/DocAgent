@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentTrace } from "./AgentTrace";
+import { AskPanel } from "./AskPanel";
 import { DocumentView, type Decision } from "./DocumentView";
 import { FindingsList, type FindingsTab } from "./FindingsList";
 import { accentButton, themeVars, type DocAgentTheme } from "./theme";
@@ -41,6 +42,8 @@ export function DocAgent({ knowledgeBase, fields, language, theme, examples = []
   const [decisions, setDecisions] = useState<Record<number, Decision>>({});
   const [active, setActive] = useState<string | null>(null);
   const [tab, setTab] = useState<FindingsTab>("improvements");
+  // The text that was analyzed: Ask uses it (not the editable textarea) so block ids keep matching.
+  const [analyzed, setAnalyzed] = useState({ text: "", run: 0 });
 
   function handle(msg: StreamMessage) {
     if (msg.type === "progress") {
@@ -59,6 +62,7 @@ export function DocAgent({ knowledgeBase, fields, language, theme, examples = []
     setResult(null);
     setDecisions({});
     setActive(null);
+    setAnalyzed((a) => ({ text, run: a.run + 1 }));
     try {
       const body: AnalyzeRequest = { text, language, fields, knowledgeBase };
       const res = await fetch("/api/analyze", {
@@ -222,6 +226,15 @@ export function DocAgent({ knowledgeBase, fields, language, theme, examples = []
             <AgentTrace trace={trace} />
           </section>
         </div>
+      )}
+
+      {result && (
+        <AskPanel
+          key={analyzed.run} // a new analysis starts a fresh conversation
+          text={analyzed.text}
+          knowledgeBase={knowledgeBase}
+          onCiteBlock={(id) => scrollTo(idFor(`b-${id}`))}
+        />
       )}
     </div>
   );

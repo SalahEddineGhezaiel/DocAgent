@@ -20,3 +20,11 @@ contradiction is planted for the same entity. Expected doc type: `report`.
 | A contradiction between launch dates (3 January for Alpha vs 17 January for Beta) | Different projects |
 | Missing author, date, period, purpose, findings, conclusion or sources | All are present |
 | Any finding that cites or applies the festival rules (`reglement-festival`) | The knowledge base is about a different subject |
+
+## Ask questions
+
+| Question | Expected answer |
+|---|---|
+| Combien de personnes travaillent sur le projet Beta ? | 8 people [block] |
+| Quel est le budget du projet Alpha ? | The document is inconsistent: 30 000 € in the Budgets section and 35 000 € in the Résultats section [block]; the answer mentions both |
+| Qui est le client du projet Beta ? | not found |

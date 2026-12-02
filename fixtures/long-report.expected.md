@@ -23,3 +23,11 @@ partners. Expected doc type: `report`.
 | A contradiction between opening hours (8 h–20 h in summer vs 9 h–17 h the rest of the year) | Different seasons |
 | Missing author, date, period, purpose, findings, conclusion or sources | All are present |
 | Any finding that cites or applies the festival rules (`reglement-festival`) | The knowledge base is about a different subject |
+
+## Ask questions
+
+| Question | Expected answer |
+|---|---|
+| Combien de parcelles compte le Jardin Sud ? | 30 plots, 6 of them reserved for the classes of the école Jean-Moulin [block] |
+| Quel est l'excédent de l'exercice 2026 ? | 940 € [block] |
+| Quels légumes poussent le mieux au Jardin Nord ? | not found |

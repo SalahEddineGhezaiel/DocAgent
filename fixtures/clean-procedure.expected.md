@@ -19,3 +19,11 @@ expected result, what to do on failure, version and date). Expected doc type: `p
 | Any contradiction | No value is stated twice with different values |
 | Missing purpose, scope, prerequisites, steps, roles, expected result, failure handling, version or update date | All of them are present |
 | Any finding that cites or applies the festival rules (`reglement-festival`) | The knowledge base is about a different subject |
+
+## Ask questions
+
+| Question | Expected answer |
+|---|---|
+| Comment annuler une réservation ? | Open « Mes réservations » on the intranet and click « Annuler » [block] |
+| Qui contacter si la salle réservée est occupée ? | The reception desk (accueil) at extension 2100, or moyens-generaux@exemple.fr [block] |
+| Combien coûte la réservation d'une salle ? | not found |

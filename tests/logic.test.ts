@@ -7,11 +7,43 @@ import {
   applyCanonicalNames,
   dropMissingCoveredByContradictions,
   findContradictions,
-  sourcesAboveThreshold,
   toKbIssues,
   toMissingItems,
 } from "../lib/agents/consistency.ts";
-import { scoreEval } from "../lib/eval.ts";
+import { parseAskQuestions, scoreEval } from "../lib/eval.ts";
+import { toAskResult } from "../lib/ask.ts";
+
+test("toAskResult keeps only cited sentences; an answer with no valid citation is 'not found'", () => {
+  const hit = (id: string, source: string, text: string) => ({ id, source, text, embedding: [], score: 0.8 });
+  const context = [hit("b6", "document", "jusqu'au 20 janvier"), hit("reglement#1", "reglement", "Title > Art. 1\n\n15 janvier")];
+  const r = toAskResult(
+    {
+      found: true,
+      sentences: [
+        { text: "Le document dit le 20 janvier.", citations: ["b6", "b6"] },
+        { text: "Le règlement dit le 15 janvier.", citations: ["kb:reglement#1"] },
+        { text: "Les inscriptions coûtent 10 €.", citations: ["b99"] }, // cites nothing that was retrieved: dropped
+        { text: "Sans source.", citations: [] }, // dropped
+      ],
+    },
+    context,
+  );
+  assert.equal(r.found, true);
+  assert.deepEqual(r.sentences.map((s) => s.citations), [["b6"], ["kb:reglement#1"]]);
+  assert.deepEqual(r.sources.map((s) => [s.id, s.kind]), [["b6", "block"], ["kb:reglement#1", "kb"]]);
+
+  assert.equal(toAskResult({ found: true, sentences: [{ text: "Inventé.", citations: ["b42"] }] }, context).found, false);
+  assert.equal(toAskResult({ found: false, sentences: [{ text: "x", citations: ["b6"] }] }, context).found, false);
+});
+
+test("parseAskQuestions reads the answer key's Ask table", () => {
+  const cases = parseAskQuestions(readFileSync("fixtures/doc-festival.expected.md", "utf8"));
+  assert.equal(cases.length, 3);
+  assert.deepEqual(cases[1], { question: "Qui s'occupe des affiches ?", expected: "Youssef [block]" });
+  assert.equal(cases[2].expected, "not found");
+  assert.deepEqual(parseAskQuestions("# no ask section"), []);
+});
+import { sourcesAboveThreshold } from "../lib/rag/gate.ts";
 
 test("sourcesAboveThreshold keeps the best score per source and the sources that reach the threshold", () => {
   const hit = (source: string, score: number) => ({ id: `${source}#1`, source, text: "", embedding: [], score });

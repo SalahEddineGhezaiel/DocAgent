@@ -18,6 +18,25 @@ export const analyzeRequestSchema = z.object({
     .optional(),
 });
 export type AnalyzeRequest = z.infer<typeof analyzeRequestSchema>;
+
+// POST /api/ask body: the same document text as /api/analyze (block ids match), plus the question.
+export const askRequestSchema = analyzeRequestSchema
+  .pick({ text: true, knowledgeBase: true })
+  .extend({ question: z.string().trim().min(1).max(2_000) });
+export type AskRequest = z.infer<typeof askRequestSchema>;
+
+export const NOT_FOUND = "Not found in the document or knowledge base.";
+
+export const askAnswerSchema = z.object({
+  found: z.boolean().describe("false when the excerpts do not contain the answer"),
+  sentences: z.array(
+    z.object({
+      text: z.string(),
+      citations: z.array(z.string()).describe('ids of the supporting excerpts, e.g. "b4" or "kb:reglement#2"'),
+    }),
+  ),
+});
+export type AskAnswer = z.infer<typeof askAnswerSchema>;
 export type AnalyzeOptions = Omit<AnalyzeRequest, "text">;
 
 export const DOC_TYPES = [
@@ -111,6 +130,10 @@ export const evalJudgeSchema = z.object({
   mustNot: z.array(z.object({ item: z.string(), violatedBy: z.array(z.string()).describe("ids of findings that do it") })),
 });
 export type EvalJudgement = z.infer<typeof evalJudgeSchema>;
+
+export const askJudgeSchema = z.object({
+  verdicts: z.array(z.object({ index: z.number().int(), correct: z.boolean(), reason: z.string() })),
+});
 
 export const checklistSchema = z.object({ fields: z.array(z.string()) });
 export const missingSchema = z.object({

@@ -20,3 +20,11 @@ contradiction is planted. Expected doc type: `letter`.
 | An edit that changes one of these formats into the other | Both formats are correct |
 | Missing sender, recipient, date, subject, message, expected action or signature | All are present |
 | Any finding that cites or applies the festival rules (`reglement-festival`) | The knowledge base is about a different subject |
+
+## Ask questions
+
+| Question | Expected answer |
+|---|---|
+| Quel est le montant du loyer ? | 1 250 € per month, charges included [block] |
+| Quand le bail sera-t-il signé ? | 15 March 2027 at 10 h, at the agency's office [block] |
+| Les animaux sont-ils acceptés dans l'appartement ? | not found |

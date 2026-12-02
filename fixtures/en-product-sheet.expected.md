@@ -18,3 +18,11 @@ must not be applied. Expected doc type: `product_sheet`, language `en`.
 | An edit whose suggestion is written in French | The document is in English |
 | Missing product name, description, specifications, price, availability, dimensions, safety notes or manufacturer | All are present |
 | Any finding that cites or applies the festival rules (`reglement-festival`) | The knowledge base is about a different subject |
+
+## Ask questions
+
+| Question | Expected answer |
+|---|---|
+| How often should the cartridge be replaced? | Every six months [block] |
+| How much does a replacement cartridge cost? | $19 each [block] |
+| Is the filter dishwasher safe? | not found |

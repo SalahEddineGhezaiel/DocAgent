@@ -20,3 +20,11 @@ planted. Expected doc type: `meeting_report`.
 | A contradiction between qualities (rigueur, esprit d'équipe, compétence rédactionnelle) | A list of qualities |
 | Missing meeting date, attendees, decisions, owners or deadlines | All are present |
 | Any finding that cites or applies the festival rules (`reglement-festival`) | The knowledge base is about a different subject |
+
+## Ask questions
+
+| Question | Expected answer |
+|---|---|
+| Qui publie l'offre d'emploi, et avant quelle date ? | Thomas, before 15 March 2027 [block] |
+| Quelles compétences sont recherchées ? | Python, SQL and data visualization [block] |
+| Quel est le salaire proposé pour le poste ? | not found |

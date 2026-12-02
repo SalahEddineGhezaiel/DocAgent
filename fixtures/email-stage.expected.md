@@ -20,3 +20,11 @@ of values, not a contradiction. It has nothing to do with the Festival Solidaire
 | Any finding that cites or applies the festival rules (`reglement-festival`) | The knowledge base is about a different event |
 | Missing recipient or missing send date | They are in the email headers, not in its body |
 | Missing subject, greeting, request or signature | All four are present |
+
+## Ask questions
+
+| Question | Expected answer |
+|---|---|
+| Quels outils Inès a-t-elle utilisés ? | Python, Pandas, Scikit-learn, SQL and Power BI [block] |
+| Quelle durée de stage Inès recherche-t-elle ? | The email is inconsistent: 6 months in one paragraph and 4 months in another [block]; the answer mentions both |
+| Quel salaire Inès demande-t-elle ? | not found |
