@@ -1,0 +1,396 @@
+{
+ "savedAt": "2026-12-03T22:19:48.784Z",
+ "result": {
+  "blocks": [
+   {
+    "id": "b1",
+    "type": "heading",
+    "text": "Compte rendu de réunion — Festival Solidaire 2026"
+   },
+   {
+    "id": "b2",
+    "type": "paragraph",
+    "text": "Réunion du comité d'organisation. Présents : Amira, Youssef, Lina, Karim."
+   },
+   {
+    "id": "b3",
+    "type": "heading",
+    "text": "Organisation générale"
+   },
+   {
+    "id": "b4",
+    "type": "paragraph",
+    "text": "Le festival aura lieu à la salle des fêtes de la ville. Nous avons décidé que le festival accueilera environ 60 bénévoles pour gérer les stands, l'accueil et la logistique."
+   },
+   {
+    "id": "b5",
+    "type": "heading",
+    "text": "Inscriptions"
+   },
+   {
+    "id": "b6",
+    "type": "paragraph",
+    "text": "Les associations peuvent s'inscrire jusqu'au 20 janvier 2027. Le formulaire sera envoyé par Lina la semaine prochaine."
+   },
+   {
+    "id": "b7",
+    "type": "heading",
+    "text": "Budget"
+   },
+   {
+    "id": "b8",
+    "type": "paragraph",
+    "text": "Le budget total alloué au stand d'accueil est de 1 200 €. Karim a précisé que ce montant couvre la décoration, les boissons et l'impression des affiches."
+   },
+   {
+    "id": "b9",
+    "type": "heading",
+    "text": "Communication"
+   },
+   {
+    "id": "b10",
+    "type": "paragraph",
+    "text": "Youssef s'occupe des affiches et des réseaux sociaux, il faudrait que les affiches soient prêtes assez tôt pour que les associations et le public puissent être informés à temps et que la communication sur les réseaux sociaux puisse commencer avant les vacances, ce qui permettrait d'avoir plus de visibilité."
+   },
+   {
+    "id": "b11",
+    "type": "heading",
+    "text": "Décisions"
+   },
+   {
+    "id": "b12",
+    "type": "list_item",
+    "text": "Le budget du stand d'accueil est fixé à 1 500 €."
+   },
+   {
+    "id": "b13",
+    "type": "list_item",
+    "text": "La prochaine réunion aura lieu dans deux semaines."
+   }
+  ],
+  "analysis": {
+   "docType": "meeting_report",
+   "language": "fr",
+   "audience": "membres du comité d'organisation",
+   "sections": [
+    {
+     "title": "Compte rendu de réunion — Festival Solidaire 2026",
+     "blockIds": [
+      "b1"
+     ]
+    },
+    {
+     "title": "Organisation générale",
+     "blockIds": [
+      "b3",
+      "b4"
+     ]
+    },
+    {
+     "title": "Inscriptions",
+     "blockIds": [
+      "b5",
+      "b6"
+     ]
+    },
+    {
+     "title": "Budget",
+     "blockIds": [
+      "b7",
+      "b8"
+     ]
+    },
+    {
+     "title": "Communication",
+     "blockIds": [
+      "b9",
+      "b10"
+     ]
+    },
+    {
+     "title": "Décisions",
+     "blockIds": [
+      "b11",
+      "b12",
+      "b13"
+     ]
+    }
+   ],
+   "readingLevel": "intermédiaire",
+   "topics": [
+    "organisation du festival",
+    "inscriptions des associations",
+    "budget du stand d'accueil",
+    "communication et promotion",
+    "décisions prises"
+   ]
+  },
+  "edits": [
+   {
+    "blockId": "b4",
+    "kind": "spelling",
+    "original": "accueilera",
+    "suggestion": "accueillera",
+    "reason": "orthographe correcte"
+   },
+   {
+    "blockId": "b10",
+    "kind": "simplify",
+    "original": "Youssef s'occupe des affiches et des réseaux sociaux, il faudrait que les affiches soient prêtes assez tôt pour que les associations et le public puissent être informés à temps et que la communication sur les réseaux sociaux puisse commencer avant les vacances, ce qui permettrait d'avoir plus de visibilité.",
+    "suggestion": "Youssef s'occupe des affiches et des réseaux sociaux. Il faut que les affiches soient prêtes assez tôt pour que les associations et le public soient informés à temps. La communication sur les réseaux sociaux peut alors commencer avant les vacances, ce qui augmente la visibilité.",
+    "reason": "Réduire la longueur et les clauses imbriquées pour plus de clarté"
+   }
+  ],
+  "issues": [
+   {
+    "kind": "contradiction",
+    "severity": "high",
+    "description": "stand d'accueil — budget: 1 200 € ≠ 1 500 €",
+    "blockIds": [
+     "b8",
+     "b12"
+    ],
+    "evidence": [
+     "[b8] 1 200 €",
+     "[b12] 1 500 €"
+    ],
+    "kbSources": []
+   },
+   {
+    "kind": "missing",
+    "severity": "medium",
+    "description": "La date précise de la réunion n'est pas indiquée.",
+    "blockIds": [
+     "b1"
+    ],
+    "evidence": [],
+    "kbSources": []
+   },
+   {
+    "kind": "missing",
+    "severity": "medium",
+    "description": "Date et lieu de la prochaine réunion sont imprécis.",
+    "blockIds": [
+     "b13"
+    ],
+    "evidence": [
+     "[b13] La prochaine réunion aura lieu dans deux semaines."
+    ],
+    "kbSources": []
+   }
+  ],
+  "structured": {
+   "schemaName": "meeting_report",
+   "fields": {
+    "attendees": [
+     "Amira",
+     "Youssef",
+     "Lina",
+     "Karim"
+    ],
+    "location": "salle des fêtes de la ville",
+    "expected_volunteers": 60,
+    "registration_deadline": "2027-01-20",
+    "budget_total": 1200,
+    "budget_updated": 1500,
+    "communication_leader": "Youssef",
+    "next_meeting_date": "2026-12-17"
+   }
+  },
+  "report": {
+   "tldr": "Le procès‑verbal du comité d’organisation du Festival Solidaire 2026 présente une contradiction sur le budget du stand d’accueil et manque de précision sur les dates et lieux des réunions.",
+   "summary": "Le document détaille l’organisation du Festival Solidaire 2026, indiquant la salle des fêtes comme lieu, un effectif de 60 bénévoles, des inscriptions ouvertes jusqu’au 20 janvier 2027, et un budget alloué de 1 200 € (qui est ensuite ajusté à 1 500 €), ainsi que la responsabilité de Youssef pour les affiches et réseaux sociaux. Cependant, il y a une contradiction de budget pour le stand d’accueil et des informations manquantes concernant les dates précises et le lieu de la prochaine réunion, ainsi que l’absence d’indication exacte de la date de cette réunion.",
+   "keyPoints": [
+    "Lieu du festival : salle des fêtes de la ville.",
+    "Effectif prévisionnel : 60 bénévoles.",
+    "Inscriptions ouvertes jusqu’au 20 janvier 2027.",
+    "Budget du stand d’accueil initialement annoncé à 1 200 € puis corrigé à 1 500 € (contradiction).",
+    "Responsabilités de Youssef pour affiches et réseaux sociaux."
+   ]
+  },
+  "score": {
+   "status": "complete",
+   "before": 76,
+   "afterEdits": 80
+  },
+  "failedAgents": [],
+  "removed": [
+   {
+    "kind": "issue",
+    "text": "missing (low) [b6] La date limite de l'action n'est pas précise. — evidence: [b6] Le formulaire sera envoyé par Lina la semaine prochaine.",
+    "reason": "The document does give the exact deadline, so this finding is not missing. Present: \"Les associations peuvent s'inscrire jusqu'au 20 janvier 2027.\"",
+    "confidence": 0.99
+   }
+  ],
+  "usage": {
+   "groq": {
+    "calls": 10,
+    "failed": 1,
+    "skipped": 2,
+    "tokens": 12547
+   },
+   "gemini": {
+    "calls": 2,
+    "failed": 2,
+    "skipped": 0,
+    "tokens": 4228
+   }
+  }
+ },
+ "trace": {
+  "analyst": {
+   "agent": "analyst",
+   "status": "done",
+   "ms": 752,
+   "count": 6,
+   "models": [
+    {
+     "step": "analysis",
+     "model": "openai/gpt-oss-20b",
+     "provider": "groq",
+     "ms": 752,
+     "tokens": 1008
+    }
+   ]
+  },
+  "editor": {
+   "agent": "editor",
+   "status": "done",
+   "ms": 686,
+   "count": 2,
+   "models": [
+    {
+     "step": "edits",
+     "model": "openai/gpt-oss-20b",
+     "provider": "groq",
+     "ms": 685,
+     "tokens": 1251
+    }
+   ]
+  },
+  "consistency": {
+   "agent": "consistency",
+   "status": "done",
+   "ms": 3016,
+   "count": 4,
+   "models": [
+    {
+     "step": "facts",
+     "model": "openai/gpt-oss-120b",
+     "provider": "groq",
+     "ms": 2157,
+     "tokens": 1632
+    },
+    {
+     "step": "missing",
+     "model": "openai/gpt-oss-120b",
+     "provider": "groq",
+     "ms": 2529,
+     "tokens": 2021
+    },
+    {
+     "step": "names",
+     "model": "openai/gpt-oss-120b",
+     "provider": "groq",
+     "ms": 74,
+     "tokens": 1320,
+     "error": "429 Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01m665r3wnetgshpcv2dbmatc5` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198520, Requested 1489. Please try again in 3.888s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing"
+    },
+    {
+     "step": "names",
+     "model": "openai/gpt-oss-20b",
+     "provider": "groq",
+     "ms": 411,
+     "tokens": 531
+    }
+   ],
+   "notes": [
+    "Knowledge-base check skipped: the embedding service is unavailable right now."
+   ]
+  },
+  "structurer": {
+   "agent": "structurer",
+   "status": "done",
+   "ms": 626,
+   "count": 8,
+   "models": [
+    {
+     "step": "fields",
+     "model": "openai/gpt-oss-20b",
+     "provider": "groq",
+     "ms": 625,
+     "tokens": 814
+    }
+   ]
+  },
+  "verifier": {
+   "agent": "verifier",
+   "status": "done",
+   "ms": 833,
+   "count": 1,
+   "models": [
+    {
+     "step": "findings (groq → other family)",
+     "model": "gemini-3.1-flash-lite",
+     "provider": "gemini",
+     "ms": 109,
+     "tokens": 2202,
+     "error": "403 The Gemini API free tier is not available for this project. To use the Gemini API, please set up billing to upgrade to the paid tier at https://aistudio.google.com/billing. For more information, see https://ai.google.dev/gemini-api/docs/troubleshooting#project-unavailable."
+    },
+    {
+     "step": "findings (groq → other family)",
+     "model": "openai/gpt-oss-120b",
+     "provider": "groq",
+     "ms": 0,
+     "skipped": true,
+     "error": "skipped: unavailable until 22:19 UTC"
+    },
+    {
+     "step": "findings (groq → other family)",
+     "model": "openai/gpt-oss-20b",
+     "provider": "groq",
+     "ms": 723,
+     "tokens": 1673
+    }
+   ]
+  },
+  "reporter": {
+   "agent": "reporter",
+   "status": "done",
+   "ms": 10051,
+   "count": 1,
+   "models": [
+    {
+     "step": "summary",
+     "model": "openai/gpt-oss-20b",
+     "provider": "groq",
+     "ms": 428,
+     "tokens": 920
+    },
+    {
+     "step": "summary-check",
+     "model": "gemini-3.1-flash-lite",
+     "provider": "gemini",
+     "ms": 97,
+     "tokens": 2026,
+     "error": "403 The Gemini API free tier is not available for this project. To use the Gemini API, please set up billing to upgrade to the paid tier at https://aistudio.google.com/billing. For more information, see https://ai.google.dev/gemini-api/docs/troubleshooting#project-unavailable."
+    },
+    {
+     "step": "summary-check",
+     "model": "openai/gpt-oss-120b",
+     "provider": "groq",
+     "ms": 0,
+     "skipped": true,
+     "error": "skipped: unavailable until 22:19 UTC"
+    },
+    {
+     "step": "summary-check",
+     "model": "openai/gpt-oss-20b",
+     "provider": "groq",
+     "ms": 9526,
+     "tokens": 1377
+    }
+   ]
+  }
+ }
+}

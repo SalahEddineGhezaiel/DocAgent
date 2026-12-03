@@ -334,11 +334,16 @@ export async function consistency(
   note: (message: string) => void,
   extraKbDocs: { name: string; text: string }[] = [],
 ): Promise<Issue[]> {
+  // A calm note for the trace; the raw provider error (quota, billing…) goes to the server log.
+  const kbSkipped = (e: unknown) => {
+    console.warn("Knowledge-base check skipped:", e instanceof Error ? e.message : e);
+    note("Knowledge-base check skipped: the embedding service is unavailable right now.");
+  };
   const [facts, missing, kb] = await Promise.all([
     extractFacts(blocks, onModel),
     findMissing(blocks, analysis, outputLanguage, onModel),
     knowledgeBaseWith(extraKbDocs).catch((e) => {
-      note(`Knowledge-base check skipped: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`);
+      kbSkipped(e);
       return [];
     }),
   ]);
@@ -347,7 +352,7 @@ export async function consistency(
     // A failed knowledge-base check (e.g. embedding quota) must not take down the contradiction and
     // missing-info results: it is reported in the trace instead.
     checkAgainstKb(facts, kb, blocks, analysis, outputLanguage, onModel, note).catch((e) => {
-      note(`Knowledge-base check skipped: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`);
+      kbSkipped(e);
       return [];
     }),
   ]);

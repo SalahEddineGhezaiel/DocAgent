@@ -27,8 +27,8 @@ test("keywordSearch ranks by shared terms (accents and case ignored) and leaves 
   assert.deepEqual(keywordSearch(chunks, "Qui s'occupe des AFFICHES ?", 1).map((h) => h.id), ["b3"]);
   assert.deepEqual(keywordSearch(chunks, "prix billets", 5), []);
 });
-import { providerOf } from "../lib/models.ts";
-import { formatUsage, usageByProvider } from "../lib/usage.ts";
+import { MODELS, providerOf, verifierModels } from "../lib/models.ts";
+import { answeredBy, calmError, fallbackCount, formatUsage, usageByProvider } from "../lib/usage.ts";
 
 test("applyVerdicts: drops rejected/low-confidence findings; never a contradiction; 'missing' only with a real quote", () => {
   const blocks = [{ id: "b1", type: "paragraph" as const, text: "La réunion a eu lieu le 9 décembre 2026." }];
@@ -67,20 +67,41 @@ test("applyVerdicts: drops rejected/low-confidence findings; never a contradicti
   ]);
 });
 
+test("calm trace: answering models, fallback count, and one plain line instead of raw API errors", () => {
+  const use = (model: string, error?: string, skipped?: boolean) => ({ step: "s", model, provider: "groq" as const, ms: 1, error, skipped });
+  const uses = [use("glm-4.5-flash", "429 Rate limit reached for requests"), use("glm-4.5-flash", "skipped: unavailable until 22:17 UTC", true), use("openai/gpt-oss-20b")];
+  assert.deepEqual(answeredBy(uses), ["gpt-oss-20b"]);
+  assert.equal(fallbackCount(uses), 2);
+  assert.match(calmError([use("a", "429 Rate limit"), use("b", "503 high demand"), use("c", "skipped: unavailable until 10:00 UTC", true)]), /busy or out of their free quota/);
+  assert.match(calmError([use("a", "The operation was aborted due to timeout")]), /took too long/);
+  assert.match(calmError([use("a", "401 Invalid API Key"), use("b", "No object generated")]), /API key/);
+  assert.match(calmError([use("a", "No object generated: response did not match schema.")]), /could not be completed/);
+});
+
+test("verifierModels puts the producer's provider last, so findings are judged by another provider", () => {
+  for (const producer of ["groq", "gemini", "zai"] as const) {
+    const chain = verifierModels(producer);
+    assert.equal(chain.length, MODELS.verifier.length);
+    const firstSame = chain.findIndex((m) => providerOf(m) === producer);
+    assert.ok(firstSame === -1 || chain.slice(firstSame).every((m) => providerOf(m) === producer));
+    assert.notEqual(providerOf(chain[0]), producer);
+  }
+});
+
 test("providerOf reads the SDK provider id; usageByProvider sums calls, failures and tokens", () => {
   const m = (provider: string) => ({ provider, modelId: "x" }) as unknown as LanguageModel;
   assert.equal(providerOf(m("google.generative-ai")), "gemini");
   assert.equal(providerOf(m("groq.chat")), "groq");
-  assert.equal(providerOf(m("openrouter.chat")), "openrouter");
-  const use = (provider: "groq" | "gemini" | "openrouter", tokens: number, error?: string) =>
+  assert.equal(providerOf(m("zai.chat")), "zai");
+  const use = (provider: "groq" | "gemini" | "zai", tokens: number, error?: string) =>
     ({ step: "s", model: "m", provider, ms: 1, tokens, error });
-  const usage = usageByProvider([use("groq", 1000), use("groq", 500, "429"), use("gemini", 2000, "503"), use("openrouter", 300)]);
+  const usage = usageByProvider([use("groq", 1000), use("groq", 500, "429"), use("gemini", 2000, "503"), use("zai", 300)]);
   assert.deepEqual(usage, {
     groq: { calls: 2, failed: 1, skipped: 0, tokens: 1500 },
     gemini: { calls: 1, failed: 1, skipped: 0, tokens: 2000 },
-    openrouter: { calls: 1, failed: 0, skipped: 0, tokens: 300 },
+    zai: { calls: 1, failed: 0, skipped: 0, tokens: 300 },
   });
-  assert.equal(formatUsage(usage), "groq 2 calls (1 failed) ~1.5k tok · gemini 1 call (1 failed) ~2.0k tok · openrouter 1 call ~0.3k tok");
+  assert.equal(formatUsage(usage), "groq 2 calls (1 failed) ~1.5k tok · gemini 1 call (1 failed) ~2.0k tok · zai 1 call ~0.3k tok");
 });
 import { embedWithCache, embeddingStats, resetEmbeddingStats } from "../lib/rag/embed.ts";
 import { mkdtempSync, rmSync } from "node:fs";

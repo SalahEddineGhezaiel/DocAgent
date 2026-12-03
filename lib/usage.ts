@@ -20,6 +20,23 @@ export function usageByProvider(uses: ModelUse[]): ProviderUsage {
   return usage;
 }
 
+/** The distinct models that answered (short ids, e.g. "glm-4.5-flash", "gpt-oss-20b"), in order. */
+export const answeredBy = (uses: ModelUse[]) => [...new Set(uses.filter((u) => !u.error).map((u) => u.model.split("/").at(-1)!))];
+
+/** Attempts that did not answer (failed or skipped): what made the agent fall back. */
+export const fallbackCount = (uses: ModelUse[]) => uses.filter((u) => u.error).length;
+
+/** One calm line for a failed agent, from its attempts: never a raw API error. */
+export function calmError(uses: ModelUse[]): string {
+  const failed = uses.filter((u) => u.error).map((u) => u.error!);
+  if (failed.length && failed.every((e) => /^(429|503)|^skipped|Token budget|rate limit|high demand|overloaded/i.test(e))) {
+    return "All models are busy or out of their free quota right now. Try again in a few minutes.";
+  }
+  if (failed.length && failed.every((e) => /timeout|aborted/i.test(e))) return "The models took too long to answer. Try again.";
+  if (failed.some((e) => /^401|api key/i.test(e))) return "A provider rejected its API key. Check the keys (GET /api/health).";
+  return "This step could not be completed. See details.";
+}
+
 /** "groq 9 calls (1 failed) ~12.3k tok · gemini 2 calls (2 failed) ~3.1k tok" */
 export const formatUsage = (usage: ProviderUsage) =>
   Object.entries(usage)

@@ -11,7 +11,8 @@
     "test": "node --experimental-strip-types --test tests/logic.test.ts",
     "build-kb": "node --env-file=.env.local --experimental-strip-types scripts/build-kb.ts",
     "pipeline": "node --env-file=.env.local --experimental-strip-types scripts/run-pipeline.ts",
-    "eval": "node --env-file=.env.local --experimental-strip-types scripts/eval.ts"
+    "eval": "node --env-file=.env.local --experimental-strip-types scripts/eval.ts",
+    "save-example": "node --env-file=.env.local --experimental-strip-types scripts/save-example.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.130",

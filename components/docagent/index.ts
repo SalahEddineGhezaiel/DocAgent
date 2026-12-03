@@ -1,2 +1,2 @@
-export { DocAgent, type DocAgentProps } from "./DocAgent";
+export { DocAgent, type DocAgentProps, type SavedRun } from "./DocAgent";
 export type { DocAgentTheme } from "./theme";

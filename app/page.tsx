@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { DocAgent } from "@/components/docagent";
+import { DocAgent, type SavedRun } from "@/components/docagent";
+// A saved full run of the example (npm run save-example): "Load example" shows it without calling any model.
+import savedExample from "@/data/example-result.json";
 
 // cacheComponents is on: a cached read lets the page prerender at build time.
 async function loadExample() {
@@ -19,7 +21,9 @@ export default async function Home() {
           Paste or upload a document: AI agents check its wording, consistency and key data.
         </p>
       </header>
-      <DocAgent examples={[{ label: "Festival meeting notes", text: example }]} />
+      <DocAgent
+        examples={[{ label: "Festival meeting notes", text: example, saved: savedExample as unknown as SavedRun }]}
+      />
     </main>
   );
 }

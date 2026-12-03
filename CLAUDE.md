@@ -21,7 +21,7 @@ It is a reusable feature: two API routes (`POST /api/analyze`, `POST /api/ask`) 
 - No LangChain, no LlamaIndex, no external vector DB
 - PDF: `pdfjs-dist` (or `unpdf`), DOCX: `mammoth` (not installed yet)
 - Scripts and tests run TypeScript with Node's built-in type stripping (`node --experimental-strip-types`), so files under `lib/` import each other with explicit `.ts` extensions
-- Deploy: Vercel. API keys only in `.env.local` / Vercel env vars (`GEMINI_API_KEY`, `GROQ_API_KEY`, optional `OPENROUTER_API_KEY`), never sent to the browser
+- Deploy: Vercel. API keys only in `.env.local` / Vercel env vars (`GEMINI_API_KEY`, `GROQ_API_KEY`, optional `ZAI_API_KEY`), never sent to the browser
 
 ## Folder structure
 ```
@@ -85,17 +85,16 @@ ingest → Analyst
 
 ## Model routing (lib/models.ts)
 Model ids live ONLY in this file. Current free-tier models:
-`groqFast` = `openai/gpt-oss-20b`, `groqBig` = `openai/gpt-oss-120b`, `groqQwen` = `qwen/qwen3.8-27b`, `geminiFlash` = `gemini-3.1-flash-lite`, `openrouterFree` = `nvidia/nemotron-3.5-super-vl:free` (OpenRouter, via `@ai-sdk/openai-compatible`), `geminiEmbedding` = `gemini-embedding-001` (768 dims).
+`zaiFlash` = `glm-4.5-flash` (Z.ai, free, via `@ai-sdk/openai-compatible`), `groqFast` = `openai/gpt-oss-20b`, `groqBig` = `openai/gpt-oss-120b`, `groqQwen` = `qwen/qwen3.8-27b`, `geminiFlash` = `gemini-3.1-flash-lite`, `geminiEmbedding` = `gemini-embedding-001` (768 dims).
 ```ts
-analyst, editor, structurer, reporter: [groqFast, groqBig, groqQwen, geminiFlash, openrouterFree]
-consistency:       [groqBig, groqFast, groqQwen, geminiFlash, openrouterFree]   // facts, names, missing info, KB gate, KB judge
-verifierForGroq:   [geminiFlash, groqBig, groqFast, groqQwen, openrouterFree]   // judges what Groq or OpenRouter produced
-verifierForGemini: [groqBig, groqFast, groqQwen, geminiFlash, openrouterFree]   // judges what Gemini produced
-ask, evalJudge:    [groqBig, groqFast, groqQwen, geminiFlash, openrouterFree]
+analyst, editor, structurer, reporter: [zaiFlash?, groqFast, groqBig, groqQwen, geminiFlash]
+consistency, ask, evalJudge, verifier: [zaiFlash?, groqBig, groqFast, groqQwen, geminiFlash]   // zaiFlash only when ZAI_API_KEY is set
 embeddings:        geminiEmbedding
 ```
+- Z.ai (`ZAI_API_KEY`, optional, base URL `https://api.z.ai/api/paas/v4`) is first in every chain when set. It supports JSON mode only (`response_format: json_object`, no strict schema): for JSON-mode providers `generateStructured` adds the JSON Schema (`z.toJSONSchema`) to the system prompt and zod validates the answer. GLM thinking is disabled (`thinking: {type: "disabled"}`). The free `glm-4.7-flash` answered in 87 s in tests (over the 60 s timeout), so it is not used. Observed: the free tier rate-limits parallel requests (429 → breaker) and sometimes answers off-schema; in 2 of 2 runs where it answered the Editor it returned no edits on the festival fixture.
+- The Verifier uses one list (`verifier`); `verifierModels(producer)` moves the producer's provider to the end, so a finding is judged by another provider first.
 - Groq rate limits (per minute and per day) are per model, so each chain tries the other Groq models before Gemini. Other free Groq models were checked and left out: speech models, safety classifiers (`gpt-oss-safeguard-20b`, prompt guards), `allam-2-7b` (4k context).
-- OpenRouter (`OPENROUTER_API_KEY`, optional) is the last resort of every chain; without the key it is left out. Free OpenRouter models with structured outputs: `GET https://openrouter.ai/api/v1/models`, ids ending in `:free` whose `supported_parameters` include `structured_outputs`.
+- OpenRouter was tried as a last resort and removed: its free models failed real pipeline calls with strict schemas ("No output generated") and in JSON mode (schema mismatches).
 - Groq reasoning effort is set per model (`REASONING_EFFORT`: gpt-oss `low`, qwen `none`).
 - The provider of each model comes from the SDK model (`providerOf`), not from its id. Each run's `result.usage` and the trace footer show calls, failed calls and tokens per provider.
 - `generateStructured(models, step, onModel, {system, prompt, schema, maxOutputTokens})` runs one zod-validated call through `callWithFallback`: a timeout (60 s per call), rate limit, invalid JSON or schema mismatch moves on to the next model. Retries on the same model (once): a 429 saying "try again in X s" with X ≤ 10 waits X s (longer hints, e.g. daily limits, fall back at once; no hint: 2 s); a 503 "high demand" waits 3 s. The SDK's own retries are off (`maxRetries: 0`).
@@ -124,8 +123,8 @@ embeddings:        geminiEmbedding
 Three columns on desktop (stacked on mobile):
 - **Document**: blocks rendered, edits highlighted by kind, issue borders and chips; click → scrolls to the finding
 - **Findings**: "Verifier: N removed" (toggle to see them), tabs Improvements / Consistency / Data / Summary; accept/reject/undo per edit, "Accept all", live score
-- **Agent trace**: live per agent: status, duration, count, model per step (failed attempts in red), notes
-Plus: textarea + .md/.txt upload/drop, "Load example" buttons (`examples` prop), Ask panel. Export bar: phase 7.
+- **Agent trace**: per agent: status, duration, count, the model(s) that answered and a grey "N fallbacks" badge; every attempt (errors, tokens, skips) in a collapsed "details"; a failed agent shows one calm line (`calmError`), never a raw API error; footer with provider usage
+Plus: textarea + .md/.txt upload/drop, "Load example" buttons (`examples` prop; an example with `saved` = `{result, trace}` is shown instantly with an "Example result — Re-run live" banner), Ask panel. Export bar: phase 7.
 Props: `knowledgeBase`, `fields`, `language` (explanations and summary; edits stay in the document's language), `theme` (CSS colors), `examples`, `className`.
 
 ## Commands
@@ -137,7 +136,8 @@ Props: `knowledgeBase`, `fields`, `language` (explanations and summary; edits st
 | `npm run build-kb` | Rebuilds `data/kb-index.json` from `knowledge/` |
 | `npm run eval` | Runs every fixture, one at a time with a pause, and grades findings ("Expected findings", "Must NOT flag") and Ask answers ("Ask questions") from its `*.expected.md` with an LLM judge; prints found/missed/false positives, precision, recall, verifier removals, Ask accuracy, pipeline time and judge+Ask time |
 | `npm run eval -- <name>` / `-- --skip=a,b` / `-- --no-ask` | Only matching fixtures / leave some out / skip Ask (saves embeddings) |
-| `GET /api/health` | Whether `GEMINI_API_KEY`, `GROQ_API_KEY` (required) and `OPENROUTER_API_KEY` (optional) are set |
+| `GET /api/health` | Whether `GEMINI_API_KEY`, `GROQ_API_KEY` (required) and `ZAI_API_KEY` (optional) are set |
+| `npm run save-example` | Runs the festival fixture and saves result + trace to `data/example-result.json` (refuses if an agent failed); "Load example" shows it instantly |
 
 Answer key format (`fixtures/<name>.expected.md`): sections `## Expected findings` (table: Kind, What, Where), `## Must NOT flag` (table: Item, Why), `## Ask questions` (table: Question, Expected answer; `[block]` / `[kb]` say which source must be cited, `not found` means it must refuse). Fix false positives in code or prompts with general rules, never by hard-coding fixture text.
 

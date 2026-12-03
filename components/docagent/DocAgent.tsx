@@ -6,6 +6,7 @@ import { Upload } from "lucide-react";
 import type { AgentName, AnalyzeResult, ProgressEvent, StreamMessage } from "@/lib/orchestrator";
 import type { AnalyzeRequest } from "@/lib/schemas";
 import { qualityScore } from "@/lib/score";
+import { calmError } from "@/lib/usage";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -24,10 +25,15 @@ export type DocAgentProps = {
   language?: string;
   /** Colors (any CSS color) for the accent and each finding kind. */
   theme?: DocAgentTheme;
-  /** Sample documents shown as "Load example" buttons. */
-  examples?: { label: string; text: string }[];
+  /**
+   * Sample documents shown as "Load example" buttons. With `saved` (a previous run's result and trace,
+   * e.g. from `npm run save-example`), the example is shown instantly instead of being analyzed live.
+   */
+  examples?: { label: string; text: string; saved?: SavedRun }[];
   className?: string;
 };
+
+export type SavedRun = { result: AnalyzeResult; trace: Partial<Record<AgentName, ProgressEvent>> };
 
 const TEXT_FILE = /\.(md|markdown|txt)$/i;
 
@@ -44,11 +50,24 @@ export function DocAgent({ knowledgeBase, fields, language, theme, examples = []
   const [tab, setTab] = useState<FindingsTab>("improvements");
   // The text that was analyzed: Ask uses it (not the editable textarea) so block ids keep matching.
   const [analyzed, setAnalyzed] = useState({ text: "", run: 0 });
+  // True while the panels show a saved example run rather than a live analysis.
+  const [showingSaved, setShowingSaved] = useState(false);
+
+  function loadExample(ex: NonNullable<DocAgentProps["examples"]>[number]) {
+    setText(ex.text);
+    if (!ex.saved) return;
+    setTrace(ex.saved.trace);
+    setResult(ex.saved.result);
+    setDecisions({});
+    setActive(null);
+    setAnalyzed((a) => ({ text: ex.text, run: a.run + 1 }));
+    setShowingSaved(true);
+  }
 
   function handle(msg: StreamMessage) {
     if (msg.type === "progress") {
       setTrace((t) => ({ ...t, [msg.agent]: msg }));
-      if (msg.status === "failed") toast.error(`${msg.agent} failed`, { description: msg.error });
+      if (msg.status === "failed") toast.error(`${msg.agent} failed`, { description: calmError(msg.models ?? []) });
     } else if (msg.type === "result") {
       setResult(msg.result);
     } else {
@@ -57,6 +76,7 @@ export function DocAgent({ knowledgeBase, fields, language, theme, examples = []
   }
 
   async function analyze() {
+    setShowingSaved(false);
     setRunning(true);
     setTrace({});
     setResult(null);
@@ -176,12 +196,21 @@ export function DocAgent({ knowledgeBase, fields, language, theme, examples = []
             />
           </Button>
           {examples.map((ex) => (
-            <Button key={ex.label} variant="ghost" onClick={() => setText(ex.text)} disabled={running}>
+            <Button key={ex.label} variant="ghost" onClick={() => loadExample(ex)} disabled={running}>
               Load example: {ex.label}
             </Button>
           ))}
         </div>
       </section>
+
+      {showingSaved && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed px-4 py-2 text-sm">
+          <span>Example result, from a saved run: shown instantly, no models called.</span>
+          <Button size="sm" variant="outline" onClick={analyze} disabled={running}>
+            Re-run live
+          </Button>
+        </div>
+      )}
 
       {(running || result || Object.keys(trace).length > 0) && (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_16rem]">

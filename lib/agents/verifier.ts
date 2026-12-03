@@ -21,7 +21,7 @@ For each one return keep, a confidence from 0 to 1 that it is correct and useful
 quote is empty for every other verdict.`;
 
 const SUMMARY_SYSTEM = `You check a summary of a document against the document.
-You receive an excerpt of the document (the blocks the problems cite, plus the headings), the problems found in it, and numbered summary claims.
+You receive the document (for a long one, an excerpt: the blocks the problems cite plus the headings), the problems found in it, and numbered summary claims.
 For each claim return keep, a confidence from 0 to 1 that it is supported, and a short reason. A claim is supported when the blocks or the listed problems state it. Drop (keep = false) a claim that contradicts them, or that adds a fact, a date, a number, a cause or a judgement about something they cover but do not state. A claim about a part of the document you are not shown: keep it, you cannot show it is wrong. Leave quote empty.`;
 
 /** The Verifier drops a finding it marks keep = false, or keeps with a confidence below this. */
@@ -110,10 +110,13 @@ export async function verifyFindings(blocks: Block[], edits: Edit[], issues: Iss
  */
 export async function verifySummary(report: Report, blocks: Block[], issues: Issue[], producer: Provider | undefined, onModel: OnModel) {
   const claims: [string, string][] = [["tldr", report.tldr], ["summary", report.summary], ...report.keyPoints.map((k, i) => [`k${i}`, k] as [string, string])];
+  // A summary covers the whole document: shown only an excerpt, models dropped true claims about the rest.
+  // So the whole document goes to this check, unless it is long (~2 000 tokens): then the cited excerpt.
+  const shown = blocks.reduce((n, b) => n + b.text.length, 0) <= 7_000 ? blocks : citedExcerpt(blocks, issues.flatMap((i) => i.blockIds));
   const output = await generateStructured(verifierModels(producer), "summary-check", onModel, {
     system: SUMMARY_SYSTEM,
     prompt:
-      `Document excerpt:\n${formatBlocks(citedExcerpt(blocks, issues.flatMap((i) => i.blockIds)))}\n\nProblems found:\n${issues.map((i) => `- ${describeIssue(i)}`).join("\n") || "none"}\n\n` +
+      `${shown.length < blocks.length ? "Document excerpt" : "Document"}:\n${formatBlocks(shown)}\n\nProblems found:\n${issues.map((i) => `- ${describeIssue(i)}`).join("\n") || "none"}\n\n` +
       `Claims:\n${claims.map(([id, t]) => `${id}: ${t}`).join("\n")}`,
     schema: verifierSchema, maxOutputTokens: 2000,
     emptyIf: (o) => !o.verdicts.length && "no verdicts",

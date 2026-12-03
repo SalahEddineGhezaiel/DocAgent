@@ -2,17 +2,18 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createGroq } from "@ai-sdk/groq";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { generateText, Output, type LanguageModel } from "ai";
-import type { z } from "zod";
+import { z } from "zod";
 
 // Model ids live ONLY in this file. Check current free model names in each provider console
-// (Groq: GET /openai/v1/models; OpenRouter: GET /api/v1/models, ids ending in ":free").
+// (Groq: GET /openai/v1/models; Z.ai: docs.z.ai pricing page, "Free" models).
 const google = createGoogleGenerativeAI({ apiKey: process.env.GEMINI_API_KEY });
 const groq = createGroq({ apiKey: process.env.GROQ_API_KEY });
-const openrouter = createOpenAICompatible({
-  name: "openrouter",
-  baseURL: "https://openrouter.ai/api/v1",
-  apiKey: process.env.OPENROUTER_API_KEY,
-  supportsStructuredOutputs: true,
+// Z.ai uses JSON mode (response_format json_object), not a strict schema: generateStructured puts the
+// JSON Schema in the system prompt and zod validates the answer.
+const zai = createOpenAICompatible({
+  name: "zai",
+  baseURL: "https://api.z.ai/api/paas/v4",
+  apiKey: process.env.ZAI_API_KEY,
   includeUsage: true,
 });
 
@@ -23,8 +24,9 @@ export const groqBig = groq("openai/gpt-oss-120b");
 // Each Groq model has its own per-minute and per-day limits: a third one keeps Groq usable when the
 // gpt-oss daily quotas run out. (The other free Groq models are speech, safety classifiers or 4k context.)
 export const groqQwen = groq("qwen/qwen3.8-27b");
-// Last resort for every agent: a free OpenRouter model with structured outputs (slow, shared capacity).
-export const openrouterFree = openrouter.chatModel("nvidia/nemotron-3.5-super-vl:free");
+// First choice when ZAI_API_KEY is set: Z.ai's free GLM model (1.2 s in tests; the free glm-4.7-flash
+// answered in 87 s, over the 60 s call timeout).
+export const zaiFlash = zai.chatModel("glm-4.5-flash");
 export const geminiEmbedding = google.embedding("gemini-embedding-001");
 // 768 of the model's 3072 dims: plenty for retrieval and keeps data/kb-index.json small.
 // Changing the model or size requires `npm run build-kb`.
@@ -37,23 +39,24 @@ const REASONING_EFFORT: Record<string, "none" | "default" | "low"> = {
   "qwen/qwen3.8-27b": "none", // structured extraction does not need its thinking mode
 };
 
-// Without OPENROUTER_API_KEY the last resort is left out instead of failing with 401 on every chain.
-const lastResort = process.env.OPENROUTER_API_KEY ? [openrouterFree] : [];
+// Optional providers join the chains only when their key is set (no 401 on every call otherwise).
+const zaiFirst = process.env.ZAI_API_KEY ? [zaiFlash] : [];
 
 // Routing table: first = preferred, the next ones are tried when a call fails (timeout, rate limit, invalid JSON).
-// Groq first wherever it does the job: Gemini free tier is slow and has low per-minute limits. Groq rate
-// limits are per model, so the other Groq models are tried before Gemini; OpenRouter comes last.
-const fromGroqFast = [groqFast, groqBig, groqQwen, geminiFlash, ...lastResort];
-const fromGroqBig = [groqBig, groqFast, groqQwen, geminiFlash, ...lastResort];
+// Z.ai first when configured, then Groq (rate limits are per model, so all three Groq models), then Gemini
+// (slow free tier, low per-minute limits). OpenRouter was tried as a last resort and removed: its free
+// models failed real pipeline calls even in JSON mode ("No output generated", schema mismatches).
+const fromGroqFast = [...zaiFirst, groqFast, groqBig, groqQwen, geminiFlash];
+const fromGroqBig = [...zaiFirst, groqBig, groqFast, groqQwen, geminiFlash];
 export const MODELS = {
   analyst: fromGroqFast,
   editor: fromGroqFast, // Gemini was the slowest step (12–52 s)
   consistency: fromGroqBig, // fact extraction, missing-info check, knowledge-base judging
   structurer: fromGroqFast,
   reporter: fromGroqFast,
-  // The Verifier checks a finding with another provider than the one that produced it.
-  verifierForGroq: [geminiFlash, groqBig, groqFast, groqQwen, ...lastResort],
-  verifierForGemini: fromGroqBig,
+  // The Verifier checks a finding with another provider than the one that produced it: verifierModels
+  // moves the producer's own models to the end of this list.
+  verifier: fromGroqBig,
   ask: fromGroqBig, // /api/ask: KB gate + answer
   evalJudge: fromGroqBig, // npm run eval only
   embeddings: geminiEmbedding,
@@ -78,12 +81,19 @@ export type ModelUse = {
 };
 export type OnModel = (use: ModelUse) => void;
 
-export type Provider = "groq" | "gemini" | "openrouter";
-/** From the SDK model's provider id ("groq.chat", "google.generative-ai", "openrouter.chat"). */
+export type Provider = "groq" | "gemini" | "zai";
+/** From the SDK model's provider id ("groq.chat", "google.generative-ai", "zai.chat"). */
 export const providerOf = (m: LanguageModel): Provider => {
   const id = typeof m === "string" ? m : (m.provider ?? "");
-  return id.startsWith("google") ? "gemini" : id.startsWith("groq") ? "groq" : "openrouter";
+  return id.startsWith("google") ? "gemini" : id.startsWith("zai") ? "zai" : "groq";
 };
+
+// Providers called in JSON mode (json_object): they get the schema as text and zod checks the answer.
+const JSON_MODE = new Set<Provider>(["zai"]);
+/** The instruction that stands in for a strict schema on JSON-mode providers. */
+export const schemaInstruction = (schema: z.ZodType) =>
+  `Answer with ONLY one JSON object, no other text, that matches this JSON Schema exactly (all properties required):
+${JSON.stringify(z.toJSONSchema(schema))}`;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const statusOf = (e: unknown) => (e as { statusCode?: number }).statusCode;
@@ -194,8 +204,10 @@ export async function reserveTokens(modelId: string, tokens: number, clock = { n
 const modelName = (m: LanguageModel) => (typeof m === "string" ? m : m.modelId);
 
 /** Findings made by Gemini are judged Groq-first; findings made by Groq or OpenRouter, Gemini-first. */
-export const verifierModels = (producer: Provider | undefined) =>
-  producer === "gemini" ? MODELS.verifierForGemini : MODELS.verifierForGroq;
+export const verifierModels = (producer: Provider | undefined) => [
+  ...MODELS.verifier.filter((m) => providerOf(m) !== producer),
+  ...MODELS.verifier.filter((m) => providerOf(m) === producer), // same provider only as a last resort
+];
 
 const clockTime = (t: number) => new Date(t).toISOString().slice(11, 16) + " UTC";
 
@@ -283,11 +295,17 @@ export function generateStructured<T>(
         timeout: LLM_TIMEOUT_MS,
         maxRetries: 0, // the SDK's own backoff could wait out the whole timeout; callWithFallback decides retries
         maxOutputTokens,
-        system,
+        // JSON-mode providers do not receive the schema: it goes in the system prompt instead.
+        system: JSON_MODE.has(providerOf(model)) ? `${system}
+
+${schemaInstruction(schema)}` : system,
         prompt,
         output: Output.object({ schema }),
-        // gpt-oss counts its reasoning in the output tokens; low effort keeps calls within the budget.
-        providerOptions: { groq: { reasoningEffort: REASONING_EFFORT[id] ?? "default" } },
+        providerOptions: {
+          // gpt-oss counts its reasoning in the output tokens; low effort keeps calls within the budget.
+          groq: { reasoningEffort: REASONING_EFFORT[id] ?? "default" },
+          zai: { thinking: { type: "disabled" } }, // GLM thinks by default: slower, and not needed here
+        },
       });
       tokens = result.usage.totalTokens ?? estimate;
       if (entry) entry.tokens = tokens; // the ledger keeps the real count once known
