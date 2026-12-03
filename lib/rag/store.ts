@@ -29,6 +29,16 @@ export function search(chunks: EmbeddedChunk[], query: number[], k: number): Hit
     .slice(0, k);
 }
 
+/** The prebuilt index plus extra reference documents as text only (no vectors): enough for keyword search. */
+export const knowledgeBaseTexts = (extraDocs: { name: string; text: string }[] = []): EmbeddedChunk[] => [
+  ...KB_INDEX,
+  ...extraDocs.flatMap((d) => chunkMarkdown(d.text, d.name).map((c) => ({ ...c, embedding: [] }))),
+];
+
+/** True when every chunk has a vector of the same size: cosine search is possible. */
+export const hasVectors = (chunks: EmbeddedChunk[]) =>
+  chunks.length > 0 && chunks.every((c) => c.embedding.length > 0 && c.embedding.length === chunks[0].embedding.length);
+
 /** The prebuilt index plus extra reference documents sent with the request, embedded on the fly. */
 export async function knowledgeBaseWith(extraDocs: { name: string; text: string }[] = []): Promise<EmbeddedChunk[]> {
   assertIndexModel();

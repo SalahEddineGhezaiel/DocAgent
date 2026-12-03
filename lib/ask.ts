@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { MODELS, generateStructured, type ModelUse, type OnModel } from "./models.ts";
 import { ingest } from "./ingest.ts";
 import { embedDocuments, embedQueries } from "./rag/embed.ts";
-import { KB_INDEX, knowledgeBaseWith, search, type Hit } from "./rag/store.ts";
+import { knowledgeBaseTexts, knowledgeBaseWith, search, type Hit } from "./rag/store.ts";
 import { gateKnowledgeBase } from "./rag/gate.ts";
 import { keywordSearch } from "./rag/bm25.ts";
-import { chunkMarkdown, type EmbeddedChunk } from "./rag/chunk.ts";
+import type { EmbeddedChunk } from "./rag/chunk.ts";
 import { askAnswerSchema, type AskAnswer, type AskRequest, type Block } from "./schemas.ts";
 
 const ASK_SYSTEM = `You answer a question about a document using ONLY the excerpts you are given: document blocks labeled [b1], [b2]… (the whole document, or for a long one its most relevant blocks) and reference excerpts labeled [kb:…] (rules or policies that apply to the document).
@@ -59,10 +59,11 @@ async function prepare(text: string, extraKb: AskRequest["knowledgeBase"], onMod
     const [embeddings, withExtra] = await Promise.all([whole ? [] : embedDocuments(blocks.map((b) => b.text)), knowledgeBaseWith(extraKb)]);
     if (!whole) docChunks = blocks.map((b, i) => ({ id: b.id, source: "document", text: b.text, embedding: embeddings[i] }));
     kb = withExtra;
-  } catch {
-    // Embeddings unavailable: same texts, searched by keywords instead.
+  } catch (e) {
+    // Embeddings unavailable (EMBEDDINGS_MODE=keyword, or the model cannot load): same texts, keyword search.
+    console.warn("Ask: embeddings unavailable, keyword search used:", e instanceof Error ? e.message : e);
     keyword = true;
-    kb = [...KB_INDEX, ...(extraKb ?? []).flatMap((d) => chunkMarkdown(d.text, d.name).map((c) => ({ ...c, embedding: [] })))];
+    kb = knowledgeBaseTexts(extraKb);
   }
   if (!kb.length) return { blocks, docChunks, kb, applicable: new Set(), gateNote: "No knowledge base", whole, keyword };
   // Same gate as the Consistency check: each block's best knowledge-base match, then the LLM yes/no

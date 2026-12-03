@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { MODELS, generateStructured, type OnModel } from "../models.ts";
 import { formatBlocks } from "../ingest.ts";
 import { embedQueries } from "../rag/embed.ts";
-import { knowledgeBaseWith, search, type Hit } from "../rag/store.ts";
+import { hasVectors, knowledgeBaseTexts, knowledgeBaseWith, search, type Hit } from "../rag/store.ts";
 import { gateKnowledgeBase } from "../rag/gate.ts";
 import { keywordSearch } from "../rag/bm25.ts";
 import type { EmbeddedChunk } from "../rag/chunk.ts";
@@ -305,7 +305,8 @@ async function checkAgainstKb(
   const factTexts = facts.map((f) => `${f.entity} — ${f.attribute}: ${f.value}`);
   // Embeddings unavailable (model cannot load): keyword search (BM25) per fact, and the gate skips its
   // similarity step (the LLM decides alone), so rule conflicts are still found.
-  const vectors = await embedQueries(factTexts).catch((e) => {
+  // Without vectors on every chunk (keyword mode, failed embedding), cosine search is impossible: BM25.
+  const vectors = !hasVectors(kb) ? null : await embedQueries(factTexts).catch((e) => {
     console.warn("KB check: embeddings unavailable, keyword search used:", e instanceof Error ? e.message : e);
     return null;
   });
@@ -352,9 +353,10 @@ export async function consistency(
   const [facts, missing, kb] = await Promise.all([
     extractFacts(blocks, onModel),
     findMissing(blocks, analysis, outputLanguage, onModel),
+    // Embeddings unavailable: the same chunks as text only, searched by keywords in checkAgainstKb.
     knowledgeBaseWith(extraKbDocs).catch((e) => {
-      kbSkipped(e);
-      return [];
+      console.warn("KB: embeddings unavailable, text-only chunks used:", e instanceof Error ? e.message : e);
+      return knowledgeBaseTexts(extraKbDocs);
     }),
   ]);
   const [named, kbIssues] = await Promise.all([

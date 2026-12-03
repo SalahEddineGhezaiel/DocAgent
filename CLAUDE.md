@@ -21,7 +21,7 @@ It is a reusable feature: two API routes (`POST /api/analyze`, `POST /api/ask`) 
 - No LangChain, no LlamaIndex, no external vector DB
 - PDF: `pdfjs-dist` (or `unpdf`), DOCX: `mammoth` (not installed yet)
 - Scripts and tests run TypeScript with Node's built-in type stripping (`node --experimental-strip-types`), so files under `lib/` import each other with explicit `.ts` extensions
-- Deploy: Vercel. API keys only in `.env.local` / Vercel env vars (`GEMINI_API_KEY`, `GROQ_API_KEY`, optional `ZAI_API_KEY`), never sent to the browser
+- Deploy: Vercel. API keys only in `.env.local` / Vercel env vars (`GEMINI_API_KEY`, `GROQ_API_KEY`, optional `ZAI_API_KEY`, `EMBEDDINGS_MODE`), never sent to the browser
 
 ## Folder structure
 ```
@@ -111,6 +111,7 @@ structurer:                            [zaiFlash?, groqFast, groqBig, groqQwen, 
 - **Relevance gate** (`lib/rag/gate.ts`): a source is used for a document only if (1) its best chunk reaches cosine 0.6 against the document, and (2) an LLM says it is about the same event, organization or subject. Similarity alone cannot separate same-language documents (measured with Gemini embeddings: 0.78 related vs 0.73 unrelated; the local e5 model scores related text ~0.75–0.9), so the LLM decides.
 - **Extra reference docs**: the `knowledgeBase` prop / request field (`{name, text}[]`) is chunked and embedded per request on top of the index.
 - **Ask** (`/api/ask`): a document up to ~8k tokens is sent whole (all blocks with ids) plus the top-3 chunks from gated sources, so general questions ("de quoi parle ce document ?") are answered from the document with block citations; longer documents get the top-5 blocks by retrieval (blocks embedded once per document, cached with the gate result). The answer is a list of sentences, each with citations (`b4`, `kb:source#n`); code drops sentences citing anything not retrieved, and no grounded sentence = "Not found in the document or knowledge base.". If embedding fails, Ask uses keyword search (BM25, `lib/rag/bm25.ts`), the KB gate skips its similarity step (the LLM decides), and the answer carries a note.
+- **`EMBEDDINGS_MODE`**: `local` (transformers.js vectors) or `keyword` (no vectors: the KB check and Ask use BM25 over the block and chunk texts; the gate skips its similarity step). Default: `keyword` when `process.env.VERCEL` is set (the deployed app failed with "Cannot find module onnxruntime-node"), `local` elsewhere. transformers.js is only loaded by a dynamic `import()` inside the embed function, so a load failure falls back to BM25 with a trace note and never fails a route.
 - **Embeddings** (`lib/rag/embed.ts`): computed locally with transformers.js (`EMBEDDING_MODEL`, e5 `query: ` / `passage: ` prefixes); the model (~120 MB) downloads once into `.cache/transformers` (dev) or `/tmp` (Vercel). Results are cached by sha256 of model, task type and text: in memory always, on disk in `.cache/embeddings/` outside production (gitignored). `data/kb-index.json` records the model; the store refuses an index built with another one. `next.config.ts` keeps transformers.js unbundled and traces only the linux/x64 ONNX binary (~63 MB per API route).
 
 ### Swapping the knowledge base

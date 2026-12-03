@@ -194,7 +194,7 @@ import { qualityScore } from "../lib/score.ts";
 import { keepsFacts } from "../lib/agents/editor.ts";
 import { applyEdits } from "../lib/apply-edits.ts";
 import { chunkMarkdown } from "../lib/rag/chunk.ts";
-import { search } from "../lib/rag/store.ts";
+import { hasVectors, knowledgeBaseTexts, search } from "../lib/rag/store.ts";
 import {
   callWithFallback,
   generateStructured,
@@ -403,6 +403,14 @@ test("chunkMarkdown splits a long section on paragraphs with overlap", () => {
   assert.equal(chunks.length, 2);
   assert.ok(chunks.every((c) => c.text.startsWith("Long\n\n") && c.text.length <= 2000 + 250));
   assert.ok(chunks[1].text.includes("x".repeat(150) + "\n\nParagraph 3")); // tail of paragraph 2 carried over
+});
+
+test("knowledgeBaseTexts works without vectors; hasVectors says when cosine search is possible", () => {
+  const texts = knowledgeBaseTexts([{ name: "extra", text: "# Extra\n\n## Rule\nMax 10 people." }]);
+  assert.ok(texts.some((c) => c.id === "extra#1" && c.embedding.length === 0));
+  assert.equal(hasVectors(texts), false); // the extra doc has no vector: keyword search
+  assert.equal(hasVectors(knowledgeBaseTexts()), true); // the prebuilt index alone has vectors
+  assert.ok(keywordSearch(texts, "maximum de bénévoles", 1)[0].id.startsWith("reglement-festival"));
 });
 
 test("search ranks by cosine similarity and rejects a dimension mismatch", () => {

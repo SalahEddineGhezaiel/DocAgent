@@ -1,14 +1,22 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { env, pipeline, type FeatureExtractionPipeline } from "@huggingface/transformers";
+import type { FeatureExtractionPipeline } from "@huggingface/transformers";
 import { EMBEDDING_MODEL } from "../models.ts";
 
 type TaskType = "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY";
 
-// Embeddings run locally with transformers.js: no API key and no quota. The model (~120 MB) is downloaded
-// once into a cache folder; Vercel's filesystem is read-only except /tmp.
-env.cacheDir = process.env.NODE_ENV === "production" ? "/tmp/transformers-cache" : path.join(".cache", "transformers");
+/**
+ * EMBEDDINGS_MODE: "local" (transformers.js, no API key or quota) or "keyword" (no vectors: every caller
+ * falls back to BM25). Default: keyword on Vercel, where the native ONNX runtime could not be loaded
+ * ("Cannot find module 'onnxruntime-node'"), local elsewhere.
+ */
+export const EMBEDDINGS_MODE: "local" | "keyword" =
+  process.env.EMBEDDINGS_MODE === "local" || process.env.EMBEDDINGS_MODE === "keyword"
+    ? process.env.EMBEDDINGS_MODE
+    : process.env.VERCEL
+      ? "keyword"
+      : "local";
 
 // Results are also cached by text hash, in memory always and on disk outside production (dev, scripts,
 // eval), so re-runs do not recompute them.
@@ -61,9 +69,15 @@ export async function embedWithCache(
 }
 
 // One model instance per process, loaded on first use (a few seconds; the first download takes longer).
+// transformers.js is imported here, never at module level: if its native runtime cannot load, only this
+// call fails (callers fall back to keyword search) instead of every route that imports this file.
 let extractor: Promise<FeatureExtractionPipeline> | null = null;
 const loadExtractor = () => {
-  extractor ??= pipeline("feature-extraction", EMBEDDING_MODEL, { dtype: "q8" });
+  extractor ??= import("@huggingface/transformers").then(({ env, pipeline }) => {
+    // The model (~120 MB) downloads once; Vercel's filesystem is read-only except /tmp.
+    env.cacheDir = process.env.NODE_ENV === "production" ? "/tmp/transformers-cache" : path.join(".cache", "transformers");
+    return pipeline("feature-extraction", EMBEDDING_MODEL, { dtype: "q8" });
+  });
   extractor.catch(() => (extractor = null)); // a failed load is retried next time
   return extractor;
 };
@@ -71,6 +85,7 @@ const loadExtractor = () => {
 // e5 models expect "query: " and "passage: " prefixes: questions and documents are embedded differently.
 function embedTexts(values: string[], taskType: TaskType) {
   if (!values.length) return Promise.resolve([]);
+  if (EMBEDDINGS_MODE === "keyword") return Promise.reject(new Error("Embeddings are off (EMBEDDINGS_MODE=keyword)"));
   return embedWithCache(values, taskType, async (texts) => {
     const prefix = taskType === "RETRIEVAL_QUERY" ? "query: " : "passage: ";
     const output = await (await loadExtractor())(texts.map((t) => prefix + t), { pooling: "mean", normalize: true });
