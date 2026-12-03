@@ -53,7 +53,7 @@ export async function gateKnowledgeBase(
     const output = await generateStructured(models, "kb-gate", onModel, {
       system: KB_GATE_SYSTEM,
       prompt: `${about ? `${about}\n` : ""}Document start:\n${formatBlocks(blocks).slice(0, 1500)}\n\nReference sources:\n${sources.join("\n\n")}`,
-      schema: kbGateSchema,
+      schema: kbGateSchema, maxOutputTokens: 800,
     });
     applicable = new Set(output.sources.filter((s) => s.applies && candidates.includes(s.source)).map((s) => s.source));
   }

@@ -33,7 +33,8 @@ export function AgentTrace({ trace }: { trace: Partial<Record<AgentName, Progres
                 {e.models.map((m, i) => (
                   <li key={i} className={m.error ? "text-destructive" : undefined} title={m.error}>
                     {m.step}: <span className="font-mono">{m.model}</span> · {(m.ms / 1000).toFixed(1)} s
-                    {m.error && (/timeout|aborted/i.test(m.error) ? " · timed out" : " · failed")}
+                    {m.tokens !== undefined && ` · ~${(m.tokens / 1000).toFixed(1)}k tok`}
+                    {m.error && <span className="block break-words">{m.error.slice(0, 140)}</span>}
                   </li>
                 ))}
               </ul>

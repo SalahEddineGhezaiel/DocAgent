@@ -116,7 +116,7 @@ export async function ask({ question, text, knowledgeBase }: AskRequest): Promis
     prompt:
       `Question: ${question}\n\nExcerpts:\n` +
       context.map((h) => (h.source === "document" ? `[${h.id}] ${h.text}` : `[kb:${h.id}]\n${h.text}`)).join("\n\n"),
-    schema: askAnswerSchema,
+    schema: askAnswerSchema, maxOutputTokens: 1000,
   });
   return { ...toAskResult(answer, context), notes, models };
 }

@@ -12,6 +12,9 @@ import { runPipeline, type ProgressEvent } from "../lib/orchestrator.ts";
 import { ask, type AskResult } from "../lib/ask.ts";
 import { formatEmbeddingStats, resetEmbeddingStats } from "../lib/rag/embed.ts";
 import { findingsOf, formatAnswer, judge, judgeAsk, parseAskQuestions, scoreEval, type EvalScore } from "../lib/eval.ts";
+// An LLM call that times out can leave a rejected fetch inside the AI SDK that nothing awaits; the call
+// itself already failed over to the next model, so log it instead of letting it end the whole run.
+process.on("unhandledRejection", (e) => console.error(`(ignored late SDK error: ${e instanceof Error ? e.message : String(e)})`));
 
 // Fixtures run strictly one after another, with a pause so free-tier per-minute quotas can refill.
 const PAUSE_BETWEEN_FIXTURES_MS = 20_000;
@@ -45,7 +48,8 @@ for (const [i, file] of files.entries()) {
   try {
     result = await runPipeline(text, (e: ProgressEvent) => {
       if (e.status !== "running") notes.push(...(e.notes ?? []));
-      if (e.status === "failed") failures.push(`${e.agent}: ${(e.error ?? "").slice(0, 140)}`);
+      if (e.status !== "running") for (const m of e.models ?? []) if (m.error) failures.push(`${e.agent}/${m.step} ${m.model} (${(m.ms / 1000).toFixed(1)} s): ${m.error.slice(0, 140)}`);
+      if (e.status === "failed") failures.push(`${e.agent} FAILED: ${(e.error ?? "").slice(0, 140)}`);
     });
     pipelineSeconds = (Date.now() - start) / 1000; // what a user waits for; judge and Ask are timed apart
     process.stdout.write("judging… ");

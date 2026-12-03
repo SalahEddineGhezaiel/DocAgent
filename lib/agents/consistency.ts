@@ -153,7 +153,7 @@ async function canonicalizeNames(facts: Fact[], onModel: OnModel, note: (m: stri
     const output = await generateStructured(MODELS.consistency, "names", onModel, {
       system: CANONICAL_SYSTEM,
       prompt: pairs.map((p, i) => `${i}. ${p.entity} | ${p.attribute}`).join("\n"),
-      schema: canonicalNamesSchema,
+      schema: canonicalNamesSchema, maxOutputTokens: 2000,
     });
     return applyCanonicalNames(facts, output.pairs);
   } catch {
@@ -178,7 +178,7 @@ async function extractFacts(blocks: Block[], onModel: OnModel): Promise<Fact[]> 
   const output = await generateStructured(MODELS.consistency, "facts", onModel, {
     system: FACTS_SYSTEM,
     prompt: formatBlocks(blocks),
-    schema: factsSchema,
+    schema: factsSchema, maxOutputTokens: 4000,
   });
   const ids = new Set(blocks.map((b) => b.id));
   return output.facts.filter((f) => ids.has(f.blockId));
@@ -215,7 +215,7 @@ async function findMissing(blocks: Block[], analysis: Analysis, outputLanguage: 
           await generateStructured(MODELS.consistency, "checklist", onModel, {
             system: CHECKLIST_SYSTEM,
             prompt: `Document topics: ${analysis.topics.join(", ")}\nSections: ${analysis.sections.map((s) => s.title).join(", ")}`,
-            schema: checklistSchema,
+            schema: checklistSchema, maxOutputTokens: 600,
           })
         ).fields
       : CHECKLISTS[analysis.docType];
@@ -225,7 +225,7 @@ async function findMissing(blocks: Block[], analysis: Analysis, outputLanguage: 
     prompt:
       `Output language: ${outputLanguage}\nChecklist:\n${checklist.map((f) => `- ${f}`).join("\n")}\n\n` +
       formatBlocks(blocks),
-    schema: missingSchema,
+    schema: missingSchema, maxOutputTokens: 2500,
   });
   return toMissingItems(output.fields, checklist, blocks, LOW_SEVERITY_MISSING.has(analysis.docType));
 }
@@ -320,7 +320,7 @@ async function checkAgainstKb(
       .filter(({ i }) => hits[i].length)
       .map(({ f, i }) => `${i}. [${f.blockId}] ${f.entity} — ${f.attribute}: ${f.value} (excerpts: ${hits[i].map((h) => `kb:${h.id}`).join(", ")})`)
       .join("\n");
-  const output = await generateStructured(MODELS.consistency, "kb-judge", onModel, { system: KB_SYSTEM, prompt, schema: kbJudgeSchema });
+  const output = await generateStructured(MODELS.consistency, "kb-judge", onModel, { system: KB_SYSTEM, prompt, schema: kbJudgeSchema, maxOutputTokens: 2000 });
   return toKbIssues(output.findings, facts, hits);
 }
 

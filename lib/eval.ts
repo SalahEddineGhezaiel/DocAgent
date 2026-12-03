@@ -34,7 +34,7 @@ export async function judgeAsk(cases: AskCase[], answers: AskResult[]) {
     prompt: cases
       .map((c, i) => `${i}. Question: ${c.question}\n   Expected: ${c.expected}\n   Answer: ${formatAnswer(answers[i])}`)
       .join("\n\n"),
-    schema: askJudgeSchema,
+    schema: askJudgeSchema, maxOutputTokens: 1500,
   });
   // A question without a verdict counts as wrong.
   return cases.map((_, i) => output.verdicts.find((v) => v.index === i) ?? { index: i, correct: false, reason: "no verdict" });
@@ -72,7 +72,7 @@ export function judge(answerKey: string, findings: Finding[]): Promise<EvalJudge
   return generateStructured(MODELS.evalJudge, "eval-judge", () => {}, {
     system: JUDGE_SYSTEM,
     prompt: `# Answer key\n\n${answerKey}\n\n# Findings\n\n${findings.map((f) => `${f.id}: ${f.text}`).join("\n") || "(none)"}`,
-    schema: evalJudgeSchema,
+    schema: evalJudgeSchema, maxOutputTokens: 2500,
   });
 }
 

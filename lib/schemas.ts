@@ -114,9 +114,12 @@ export const verifierSchema = z.object({
     z.object({
       id: z.string(),
       keep: z.boolean(),
+      // Groq strict mode requires every field, and a model once left this one out: placed early, always asked.
+      quote: z
+        .string()
+        .describe('always present: "" except when dropping a "missing" finding, then the exact document text that gives the information'),
       confidence: z.number().describe("0 to 1: how sure you are that the finding (or claim) is correct and useful"),
       reason: z.string().describe("one short sentence"),
-      quote: z.string().describe("dropping a 'missing' finding: the exact document text that gives the information; otherwise empty"),
     }),
   ),
 });

@@ -95,7 +95,11 @@ ask, evalJudge:    [groqBig, groqFast, geminiFlash]
 embeddings:        geminiEmbedding
 ```
 - Groq rate limits are per model, so each chain tries the other Groq model before Gemini.
-- `generateStructured(models, step, onModel, {system, prompt, schema})` runs one zod-validated call through `callWithFallback`: a timeout (60 s per call), rate limit, invalid JSON or schema mismatch moves on to the next model. A 429 / 503 ("high demand") first gets one retry on the same model after ~2 s. The SDK's own retries are off (`maxRetries: 0`). Every attempt is reported to the trace.
+- `generateStructured(models, step, onModel, {system, prompt, schema, maxOutputTokens})` runs one zod-validated call through `callWithFallback`: a timeout (60 s per call), rate limit, invalid JSON or schema mismatch moves on to the next model. Retries on the same model (once): a 429 saying "try again in X s" with X ≤ 10 waits X s (longer hints, e.g. daily limits, fall back at once; no hint: 2 s); a 503 "high demand" waits 3 s. The SDK's own retries are off (`maxRetries: 0`).
+- Every call has a per-step `maxOutputTokens` cap, and Groq reasoning effort is `low` (gpt-oss counts reasoning as output).
+- Per-model token budget (`reserveTokens`): ~7 000 tokens/min per Groq model (free tier 8 000), refilling continuously like Groq's limiter; a call that would exceed it waits up to 20 s, then falls back. Estimate = input/3.5 + 300 + min(cap, 800), corrected to the real usage after the call. In-process only: separate processes or Vercel instances do not share it.
+- Every attempt is reported to the trace with its tokens (provider count, or the estimate) and, when it failed, the status code and error.
+- The Verifier and the summary check see only the blocks the findings cite plus the headings, not the whole document.
 - Free-tier limits seen so far: Gemini text 500 requests/day, Gemini embeddings 1 000 texts/day, Groq per-minute token limits (fallbacks cover them).
 
 ## RAG

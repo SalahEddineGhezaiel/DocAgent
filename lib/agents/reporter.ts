@@ -28,6 +28,6 @@ export function reporter(
       (avoid.length
         ? `\n\nA reviewer found these earlier statements unsupported by the document; do not repeat their claims:\n${avoid.map((a) => `- ${a}`).join("\n")}`
         : ""),
-    schema: reportLlmSchema,
+    schema: reportLlmSchema, maxOutputTokens: 1500,
   });
 }

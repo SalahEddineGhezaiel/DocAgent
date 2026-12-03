@@ -25,7 +25,7 @@ export async function editor(blocks: Block[], analysis: Analysis, outputLanguage
   const output = await generateStructured(MODELS.editor, "edits", onModel, {
     system: SYSTEM,
     prompt: `Document language: ${analysis.language}\nOutput language: ${outputLanguage}\n\n${formatBlocks(blocks)}`,
-    schema: editorSchema,
+    schema: editorSchema, maxOutputTokens: 3000,
   });
   const text = new Map(blocks.map((b) => [b.id, b.text]));
   // The UI replaces `original` inside the block, so it must exist there verbatim.

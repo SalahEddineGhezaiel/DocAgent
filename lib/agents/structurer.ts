@@ -19,7 +19,7 @@ export async function structurer(
   const output = await generateStructured(MODELS.structurer, "fields", onModel, {
     system: SYSTEM,
     prompt: `Document type: ${analysis.docType}\nFields: ${fields.join(", ") || "(choose them)"}\n\n${formatBlocks(blocks)}`,
-    schema: structurerLlmSchema,
+    schema: structurerLlmSchema, maxOutputTokens: 1500,
   });
   const got = Object.fromEntries(output.fields.map((f) => [f.key, f.value]));
   // Requested fields: exactly those keys, in that order, null when the model skipped one.

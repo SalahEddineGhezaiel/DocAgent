@@ -12,7 +12,7 @@ export async function analyst(blocks: Block[], onModel: OnModel): Promise<Analys
   const output = await generateStructured(MODELS.analyst, "analysis", onModel, {
     system: SYSTEM,
     prompt: formatBlocks(blocks),
-    schema: analysisSchema,
+    schema: analysisSchema, maxOutputTokens: 1500,
   });
   const ids = new Set(blocks.map((b) => b.id));
   return { ...output, sections: output.sections.map((s) => ({ ...s, blockIds: s.blockIds.filter((id) => ids.has(id)) })) };

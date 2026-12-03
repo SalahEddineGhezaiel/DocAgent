@@ -11,18 +11,18 @@ import {
 } from "../schemas.ts";
 
 const FINDINGS_SYSTEM = `You are a strict reviewer of findings produced by other models about a document.
-You receive the document blocks ([b1] …; "##" marks a heading, "-" a list item) and numbered findings. Judge only the findings listed under "Judge these"; the others are context.
+You receive an excerpt of the document: the blocks the findings cite, plus the headings ([b1] …; "##" marks a heading, "-" a list item), and numbered findings. Judge only the findings listed under "Judge these"; the others are context.
 For each one return keep, a confidence from 0 to 1 that it is correct and useful, and a short reason. Drop it (keep = false) when:
 - it reports the same problem as another finding (keep the clearest one, drop the others);
 - it is an edit that adds, removes or changes meaning, facts, names, numbers or dates, or rewrites text that was already correct and clear (a spelling or grammar correction that keeps the meaning is exactly what edits are for: keep it when the original really is wrong; a "simplify" edit that splits or shortens a long sentence, about 35 words or more, is useful even when the original is grammatical: keep it when the suggestion keeps the meaning);
 - it cites a reference excerpt that does not support it, or applies a rule to something the rule is not about;
-- you cannot check it against the text.
+- the blocks it cites do not support it.
 "missing" findings follow one rule only: drop one ONLY if the document actually gives the information, and put the exact text that gives it in quote. Never drop a missing item because you think the field is not required: the checklist and the reference rules decide what is required. Otherwise keep it.
 quote is empty for every other verdict.`;
 
 const SUMMARY_SYSTEM = `You check a summary of a document against the document.
-You receive the document blocks, the problems found in it, and numbered summary claims.
-For each claim return keep, a confidence from 0 to 1 that it is supported, and a short reason. A claim is supported when the document blocks or the listed problems state it. Drop (keep = false) any claim that adds a fact, a date, a number, a cause or a judgement that neither of them states. Leave quote empty.`;
+You receive an excerpt of the document (the blocks the problems cite, plus the headings), the problems found in it, and numbered summary claims.
+For each claim return keep, a confidence from 0 to 1 that it is supported, and a short reason. A claim is supported when the blocks or the listed problems state it. Drop (keep = false) a claim that contradicts them, or that adds a fact, a date, a number, a cause or a judgement about something they cover but do not state. A claim about a part of the document you are not shown: keep it, you cannot show it is wrong. Leave quote empty.`;
 
 /** The Verifier drops a finding it marks keep = false, or keeps with a confidence below this. */
 export const MIN_CONFIDENCE = 0.6;
@@ -68,8 +68,18 @@ const producerOf = (id: string, issues: Issue[], p: Producers): Family | null =>
   return (issue.kbSources.length ? p.kbJudge : p.missing) ?? "groq";
 };
 
+/**
+ * The blocks the findings cite, plus every heading for orientation, in document order: the Verifier
+ * and the summary check see this excerpt instead of the whole document (Groq counts tokens per minute).
+ */
+export const citedExcerpt = (blocks: Block[], blockIds: string[]) => {
+  const cited = new Set(blockIds);
+  return blocks.filter((b) => cited.has(b.id) || b.type === "heading");
+};
+
 export async function verifyFindings(blocks: Block[], edits: Edit[], issues: Issue[], producers: Producers, onModel: OnModel) {
   const all = [...edits.map((e, i) => [`e${i}`, describeEdit(e)]), ...issues.map((x, i) => [`i${i}`, describeIssue(x)])];
+  const excerpt = formatBlocks(citedExcerpt(blocks, [...edits.map((e) => e.blockId), ...issues.flatMap((i) => i.blockIds)]));
   // One call per producing family, each judged by the other family; every call sees all findings for duplicates.
   const groups = Map.groupBy(
     all.filter(([id]) => producerOf(id, issues, producers)),
@@ -81,9 +91,9 @@ export async function verifyFindings(blocks: Block[], edits: Edit[], issues: Iss
         const output = await generateStructured(verifierModels(family), `findings (${family} → other family)`, onModel, {
           system: FINDINGS_SYSTEM,
           prompt:
-            `Document:\n${formatBlocks(blocks)}\n\nAll findings:\n${all.map(([id, t]) => `${id}: ${t}`).join("\n")}\n\n` +
+            `Document excerpt:\n${excerpt}\n\nAll findings:\n${all.map(([id, t]) => `${id}: ${t}`).join("\n")}\n\n` +
             `Judge these: ${judged.map(([id]) => id).join(", ")}`,
-          schema: verifierSchema,
+          schema: verifierSchema, maxOutputTokens: 2000,
         });
         const ids = new Set(judged.map(([id]) => id));
         return output.verdicts.filter((v) => ids.has(v.id)); // a family's reviewer only decides for its own group
@@ -102,9 +112,9 @@ export async function verifySummary(report: Report, blocks: Block[], issues: Iss
   const output = await generateStructured(verifierModels(producer), "summary-check", onModel, {
     system: SUMMARY_SYSTEM,
     prompt:
-      `Document:\n${formatBlocks(blocks)}\n\nProblems found:\n${issues.map((i) => `- ${describeIssue(i)}`).join("\n") || "none"}\n\n` +
+      `Document excerpt:\n${formatBlocks(citedExcerpt(blocks, issues.flatMap((i) => i.blockIds)))}\n\nProblems found:\n${issues.map((i) => `- ${describeIssue(i)}`).join("\n") || "none"}\n\n` +
       `Claims:\n${claims.map(([id, t]) => `${id}: ${t}`).join("\n")}`,
-    schema: verifierSchema,
+    schema: verifierSchema, maxOutputTokens: 2000,
   });
   const byId = new Map(output.verdicts.map((v) => [v.id, v]));
   const removed: RemovedFinding[] = claims

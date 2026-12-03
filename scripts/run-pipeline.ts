@@ -2,6 +2,9 @@
 import { readFile } from "node:fs/promises";
 import { runPipeline } from "../lib/orchestrator.ts";
 import { formatEmbeddingStats } from "../lib/rag/embed.ts";
+// An LLM call that times out can leave a rejected fetch inside the AI SDK that nothing awaits; the call
+// itself already failed over to the next model, so log it instead of letting it end the whole run.
+process.on("unhandledRejection", (e) => console.error(`(ignored late SDK error: ${e instanceof Error ? e.message : String(e)})`));
 
 const file = process.argv[2] ?? "fixtures/doc-festival.md";
 const text = await readFile(file, "utf8");
@@ -14,7 +17,7 @@ const result = await runPipeline(text, (e) =>
       (e.count !== undefined ? ` · ${e.count} found` : "") +
       (e.error ? ` · ERROR: ${e.error}` : "") +
       (e.status !== "running" && e.models
-        ? e.models.map((m) => `\n            ${m.step}: ${m.model} ${m.ms} ms${m.error ? ` FAILED (${m.error})` : ""}`).join("")
+        ? e.models.map((m) => `\n            ${m.step}: ${m.model} ${m.ms} ms${m.tokens !== undefined ? ` ~${m.tokens} tok` : ""}${m.error ? ` FAILED (${m.error})` : ""}`).join("")
         : "") +
       (e.status !== "running" && e.notes ? e.notes.map((n) => `\n            note: ${n}`).join("") : ""),
   ),

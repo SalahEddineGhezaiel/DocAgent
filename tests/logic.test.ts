@@ -163,8 +163,49 @@ import { keepsFacts } from "../lib/agents/editor.ts";
 import { applyEdits } from "../lib/apply-edits.ts";
 import { chunkMarkdown } from "../lib/rag/chunk.ts";
 import { search } from "../lib/rag/store.ts";
-import { callWithFallback, generateStructured, type ModelUse } from "../lib/models.ts";
+import { callWithFallback, generateStructured, reserveTokens, retryDelayMs, TPM_BUDGET, type ModelUse } from "../lib/models.ts";
+import { citedExcerpt } from "../lib/agents/verifier.ts";
 import type { LanguageModel } from "ai";
+
+const noWait = async () => {};
+
+test("retryDelayMs honors 'try again in Xs' up to 10 s, waits 3 s on 503, never retries other errors", () => {
+  const err = (statusCode: number | undefined, message: string) => Object.assign(new Error(message), { statusCode });
+  assert.equal(retryDelayMs(err(429, "Rate limit reached for model openai/gpt-oss-120b. Please try again in 6.795s.")), 7045);
+  assert.equal(retryDelayMs(err(429, "Please try again in 450ms")), 700);
+  assert.equal(retryDelayMs(err(429, "Please try again in 1m2.5s")), null); // longer than 10 s: fall back now
+  assert.equal(retryDelayMs(err(429, "Quota exceeded. Please retry in 13.25s")), null);
+  assert.equal(retryDelayMs(err(429, "Too many requests")), 2000); // no hint
+  assert.equal(retryDelayMs(err(503, "This model is currently experiencing high demand.")), 3000);
+  assert.equal(retryDelayMs(err(413, "Request too large: requested 9500, limit 8000")), null);
+  assert.equal(retryDelayMs(err(401, "Invalid API Key")), null);
+  assert.equal(retryDelayMs(new Error("The operation was aborted due to timeout")), null);
+  assert.equal(retryDelayMs(new Error("Token budget: openai/gpt-oss-20b would exceed ~7000 tokens/min for over 20 s")), null); // local: no same-model retry
+  assert.equal(retryDelayMs(err(429, "Rate limit reached on tokens per day (TPD). Please try again in 3m17.856s.")), null); // daily limit: fall back
+});
+
+test("reserveTokens queues calls past the per-minute budget and refuses what can never fit", async () => {
+  let now = 1_000_000;
+  const clock = { now: () => now, wait: async (ms: number) => void (now += ms) };
+  const model = `test-model-${Date.now()}`;
+  await reserveTokens(model, 6000, clock);
+  const before = now;
+  await reserveTokens(model, 2000, clock); // 8 000 > 7 000: waits for 1 000 tokens to refill (6 000/min → 10 s)
+  assert.equal(now - before, 10_000);
+  now += 30_000; // 40 s after the first call: 6 000 × 1/3 + 2 000 × 1/2 = 3 000 still counted
+  const t = now;
+  await reserveTokens(model, 3000, clock); // 6 000 ≤ 7 000: no wait
+  assert.equal(now, t);
+  await assert.rejects(reserveTokens(model, TPM_BUDGET + 1, clock), /larger than/);
+  // a wait longer than 20 s falls back instead of queueing
+  await assert.rejects(reserveTokens(model, 6500, clock), /Token budget: .*would exceed/);
+});
+
+test("citedExcerpt keeps the cited blocks and the headings, in document order", () => {
+  const b = (id: string, type: "heading" | "paragraph") => ({ id, type, text: id });
+  const blocks = [b("b1", "heading"), b("b2", "paragraph"), b("b3", "heading"), b("b4", "paragraph"), b("b5", "paragraph")];
+  assert.deepEqual(citedExcerpt(blocks, ["b5", "b2", "b5"]).map((x) => x.id), ["b1", "b2", "b3", "b5"]);
+});
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 
@@ -187,7 +228,7 @@ test("generateStructured falls back when a model returns invalid JSON or the wro
     [answering("broken-json", '{"title": "oops"'), answering("wrong-schema", '{"title": 42}'), answering("good", '{"title": "ok"}')],
     "summary",
     (u) => uses.push(u),
-    { system: "s", prompt: "p", schema: z.object({ title: z.string() }) },
+    { system: "s", prompt: "p", schema: z.object({ title: z.string() }), maxOutputTokens: 100 },
   );
   assert.deepEqual(output, { title: "ok" });
   assert.deepEqual(uses.map((u) => [u.model, Boolean(u.error)]), [["broken-json", true], ["wrong-schema", true], ["good", false]]);
@@ -222,7 +263,7 @@ test("callWithFallback retries a 429/503 once on the same model, then falls back
     calls.push((m as { modelId: string }).modelId);
     if (first) throw ((first = false), busy);
     return "ok";
-  }, 0);
+  }, noWait);
   assert.equal(r1, "ok");
   assert.deepEqual(calls, ["model-a", "model-a"]);
   // a: busy twice -> b; a non-transient error is not retried
@@ -231,7 +272,7 @@ test("callWithFallback retries a 429/503 once on the same model, then falls back
     calls.push((m as { modelId: string }).modelId);
     if (m === a) throw busy;
     return "from b";
-  }, 0);
+  }, noWait);
   assert.equal(r2, "from b");
   assert.deepEqual(calls, ["model-a", "model-a", "model-b"]);
   calls.length = 0;
@@ -239,7 +280,7 @@ test("callWithFallback retries a 429/503 once on the same model, then falls back
     calls.push((m as { modelId: string }).modelId);
     if (m === a) throw new Error("Invalid API Key");
     return "x";
-  }, 0);
+  }, noWait);
   assert.deepEqual(calls, ["model-a", "model-b"]);
 });
 
