@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { runPipeline } from "../lib/orchestrator.ts";
 import { formatEmbeddingStats } from "../lib/rag/embed.ts";
+import { formatUsage } from "../lib/usage.ts";
 // An LLM call that times out can leave a rejected fetch inside the AI SDK that nothing awaits; the call
 // itself already failed over to the next model, so log it instead of letting it end the whole run.
 process.on("unhandledRejection", (e) => console.error(`(ignored late SDK error: ${e instanceof Error ? e.message : String(e)})`));
@@ -33,3 +34,4 @@ section("Report", result.report);
 section("Score", result.score);
 if (result.failedAgents.length) console.log(`\nFAILED AGENTS: ${result.failedAgents.join(", ")}`);
 console.log(`\n${formatEmbeddingStats()}`);
+console.log(`providers: ${formatUsage(result.usage)}`);

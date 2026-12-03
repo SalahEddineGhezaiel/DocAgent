@@ -7,7 +7,8 @@ import { reporter } from "./agents/reporter.ts";
 import { verifyFindings, verifySummary } from "./agents/verifier.ts";
 import { qualityScore } from "./score.ts";
 import type { AnalyzeOptions, Analysis, Block, Edit, Issue, RemovedFinding, Report, Score, Structured } from "./schemas.ts";
-import { familyOf, type ModelUse, type OnModel } from "./models.ts";
+import type { ModelUse, OnModel } from "./models.ts";
+import { usageByProvider, type ProviderUsage } from "./usage.ts";
 
 export type AgentName = "analyst" | "editor" | "consistency" | "structurer" | "verifier" | "reporter";
 export type ProgressEvent = {
@@ -32,6 +33,8 @@ export type AnalyzeResult = {
   failedAgents: AgentName[];
   /** What the Verifier removed (findings and summary claims), for the UI's "removed" list. */
   removed: RemovedFinding[];
+  /** Calls, failed calls and tokens per provider (groq, gemini, openrouter) for this run. */
+  usage: ProviderUsage;
 };
 
 /** One line of the /api/analyze NDJSON stream. */
@@ -78,7 +81,7 @@ export async function runPipeline(
   const modelsUsed: Partial<Record<AgentName, ModelUse[]>> = {};
   // The model that answered a step, from the trace: the Verifier uses it to pick the other family.
   const answeredBy = (agent: AgentName, stepName: string) =>
-    modelsUsed[agent]?.filter((m) => m.step === stepName && !m.error).at(-1)?.model;
+    modelsUsed[agent]?.filter((m) => m.step === stepName && !m.error).at(-1)?.provider;
   const valueOrNull = <T>(r: PromiseSettledResult<T>) => (r.status === "fulfilled" ? r.value : null);
 
   const blocks = ingest(text);
@@ -113,9 +116,9 @@ export async function runPipeline(
         rawEdits ?? [],
         rawIssues ?? [],
         {
-          edits: rawEdits ? familyOf(answeredBy("editor", "edits")) : undefined,
-          missing: familyOf(answeredBy("consistency", "missing")),
-          kbJudge: familyOf(answeredBy("consistency", "kb-judge")),
+          edits: rawEdits ? answeredBy("editor", "edits") : undefined,
+          missing: answeredBy("consistency", "missing"),
+          kbJudge: answeredBy("consistency", "kb-judge"),
         },
         onModel,
       ),
@@ -137,7 +140,7 @@ export async function runPipeline(
     async (onModel, note) => {
       const draft = await reporter(blocks, edits ?? [], issues ?? [], failedAgents, lang, onModel);
       try {
-        const check = await verifySummary(draft, blocks, issues ?? [], familyOf(answeredBy("reporter", "summary")), onModel);
+        const check = await verifySummary(draft, blocks, issues ?? [], answeredBy("reporter", "summary"), onModel);
         removed.push(...check.removed);
         if (!check.regenerate.length) return check.report;
         note(`Summary regenerated without ${check.regenerate.length} unsupported claim(s)`);
@@ -152,5 +155,6 @@ export async function runPipeline(
   ).catch(() => null);
   if (!report) failedAgents.push("reporter");
 
-  return { blocks, analysis, edits, issues, structured, report, score, failedAgents, removed };
+  const usage = usageByProvider(Object.values(modelsUsed).flat());
+  return { blocks, analysis, edits, issues, structured, report, score, failedAgents, removed, usage };
 }

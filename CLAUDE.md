@@ -21,7 +21,7 @@ It is a reusable feature: two API routes (`POST /api/analyze`, `POST /api/ask`) 
 - No LangChain, no LlamaIndex, no external vector DB
 - PDF: `pdfjs-dist` (or `unpdf`), DOCX: `mammoth` (not installed yet)
 - Scripts and tests run TypeScript with Node's built-in type stripping (`node --experimental-strip-types`), so files under `lib/` import each other with explicit `.ts` extensions
-- Deploy: Vercel. API keys only in `.env.local` / Vercel env vars (`GEMINI_API_KEY`, `GROQ_API_KEY`), never sent to the browser
+- Deploy: Vercel. API keys only in `.env.local` / Vercel env vars (`GEMINI_API_KEY`, `GROQ_API_KEY`, optional `OPENROUTER_API_KEY`), never sent to the browser
 
 ## Folder structure
 ```
@@ -85,18 +85,21 @@ ingest → Analyst
 
 ## Model routing (lib/models.ts)
 Model ids live ONLY in this file. Current free-tier models:
-`groqFast` = `openai/gpt-oss-20b`, `groqBig` = `openai/gpt-oss-120b`, `geminiFlash` = `gemini-3.1-flash-lite`, `geminiEmbedding` = `gemini-embedding-001` (768 dims).
+`groqFast` = `openai/gpt-oss-20b`, `groqBig` = `openai/gpt-oss-120b`, `groqQwen` = `qwen/qwen3.8-27b`, `geminiFlash` = `gemini-3.1-flash-lite`, `openrouterFree` = `nvidia/nemotron-3.5-super-vl:free` (OpenRouter, via `@ai-sdk/openai-compatible`), `geminiEmbedding` = `gemini-embedding-001` (768 dims).
 ```ts
-analyst, editor, structurer, reporter: [groqFast, groqBig, geminiFlash]
-consistency:       [groqBig, groqFast, geminiFlash]   // facts, names, missing info, KB gate, KB judge
-verifierForGroq:   [geminiFlash, groqBig, groqFast]   // judges what Groq produced
-verifierForGemini: [groqBig, groqFast, geminiFlash]   // judges what Gemini produced
-ask, evalJudge:    [groqBig, groqFast, geminiFlash]
+analyst, editor, structurer, reporter: [groqFast, groqBig, groqQwen, geminiFlash, openrouterFree]
+consistency:       [groqBig, groqFast, groqQwen, geminiFlash, openrouterFree]   // facts, names, missing info, KB gate, KB judge
+verifierForGroq:   [geminiFlash, groqBig, groqFast, groqQwen, openrouterFree]   // judges what Groq or OpenRouter produced
+verifierForGemini: [groqBig, groqFast, groqQwen, geminiFlash, openrouterFree]   // judges what Gemini produced
+ask, evalJudge:    [groqBig, groqFast, groqQwen, geminiFlash, openrouterFree]
 embeddings:        geminiEmbedding
 ```
-- Groq rate limits are per model, so each chain tries the other Groq model before Gemini.
+- Groq rate limits (per minute and per day) are per model, so each chain tries the other Groq models before Gemini. Other free Groq models were checked and left out: speech models, safety classifiers (`gpt-oss-safeguard-20b`, prompt guards), `allam-2-7b` (4k context).
+- OpenRouter (`OPENROUTER_API_KEY`, optional) is the last resort of every chain; without the key it is left out. Free OpenRouter models with structured outputs: `GET https://openrouter.ai/api/v1/models`, ids ending in `:free` whose `supported_parameters` include `structured_outputs`.
+- Groq reasoning effort is set per model (`REASONING_EFFORT`: gpt-oss `low`, qwen `none`).
+- The provider of each model comes from the SDK model (`providerOf`), not from its id. Each run's `result.usage` and the trace footer show calls, failed calls and tokens per provider.
 - `generateStructured(models, step, onModel, {system, prompt, schema, maxOutputTokens})` runs one zod-validated call through `callWithFallback`: a timeout (60 s per call), rate limit, invalid JSON or schema mismatch moves on to the next model. Retries on the same model (once): a 429 saying "try again in X s" with X ≤ 10 waits X s (longer hints, e.g. daily limits, fall back at once; no hint: 2 s); a 503 "high demand" waits 3 s. The SDK's own retries are off (`maxRetries: 0`).
-- Every call has a per-step `maxOutputTokens` cap, and Groq reasoning effort is `low` (gpt-oss counts reasoning as output).
+- Every call has a per-step `maxOutputTokens` cap; gpt-oss counts its reasoning as output, hence the low reasoning effort.
 - Per-model token budget (`reserveTokens`): ~7 000 tokens/min per Groq model (free tier 8 000), refilling continuously like Groq's limiter; a call that would exceed it waits up to 20 s, then falls back. Estimate = input/3.5 + 300 + min(cap, 800), corrected to the real usage after the call. In-process only: separate processes or Vercel instances do not share it.
 - Every attempt is reported to the trace with its tokens (provider count, or the estimate) and, when it failed, the status code and error.
 - The Verifier and the summary check see only the blocks the findings cite plus the headings, not the whole document.
@@ -132,7 +135,7 @@ Props: `knowledgeBase`, `fields`, `language` (explanations and summary; edits st
 | `npm run build-kb` | Rebuilds `data/kb-index.json` from `knowledge/` |
 | `npm run eval` | Runs every fixture, one at a time with a pause, and grades findings ("Expected findings", "Must NOT flag") and Ask answers ("Ask questions") from its `*.expected.md` with an LLM judge; prints found/missed/false positives, precision, recall, verifier removals, Ask accuracy, pipeline time and judge+Ask time |
 | `npm run eval -- <name>` / `-- --skip=a,b` / `-- --no-ask` | Only matching fixtures / leave some out / skip Ask (saves embeddings) |
-| `GET /api/health` | Whether `GEMINI_API_KEY` and `GROQ_API_KEY` are set |
+| `GET /api/health` | Whether `GEMINI_API_KEY`, `GROQ_API_KEY` (required) and `OPENROUTER_API_KEY` (optional) are set |
 
 Answer key format (`fixtures/<name>.expected.md`): sections `## Expected findings` (table: Kind, What, Where), `## Must NOT flag` (table: Item, Why), `## Ask questions` (table: Question, Expected answer; `[block]` / `[kb]` say which source must be cited, `not found` means it must refuse). Fix false positives in code or prompts with general rules, never by hard-coding fixture text.
 

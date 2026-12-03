@@ -11,6 +11,7 @@ import path from "node:path";
 import { runPipeline, type ProgressEvent } from "../lib/orchestrator.ts";
 import { ask, type AskResult } from "../lib/ask.ts";
 import { formatEmbeddingStats, resetEmbeddingStats } from "../lib/rag/embed.ts";
+import { formatUsage } from "../lib/usage.ts";
 import { findingsOf, formatAnswer, judge, judgeAsk, parseAskQuestions, scoreEval, type EvalScore } from "../lib/eval.ts";
 // An LLM call that times out can leave a rejected fetch inside the AI SDK that nothing awaits; the call
 // itself already failed over to the next model, so log it instead of letting it end the whole run.
@@ -93,6 +94,7 @@ for (const [i, file] of files.entries()) {
   });
   for (const r of result.removed) console.log(`  REMOVED   ${r.kind}: ${r.text.slice(0, 110)} — ${r.reason.slice(0, 80)}`);
   for (const n of notes) console.log(`  note      ${n}`);
+  console.log(`  providers: ${formatUsage(result.usage)}`);
   console.log(`  ${formatEmbeddingStats()}`);
   resetEmbeddingStats();
   for (const f of failures) console.log(`  FAILED    ${f}`);

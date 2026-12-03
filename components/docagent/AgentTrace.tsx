@@ -1,10 +1,12 @@
 import { Check, Circle, Loader2, X } from "lucide-react";
 import type { AgentName, ProgressEvent } from "@/lib/orchestrator";
+import { formatUsage, usageByProvider } from "@/lib/usage";
 
 const AGENTS = ["analyst", "editor", "consistency", "structurer", "verifier", "reporter"] as const satisfies readonly AgentName[];
 
 export function AgentTrace({ trace }: { trace: Partial<Record<AgentName, ProgressEvent>> }) {
   return (
+    <>
     <ol className="space-y-2 text-sm" aria-live="polite">
       {AGENTS.map((agent) => {
         const e = trace[agent];
@@ -49,5 +51,11 @@ export function AgentTrace({ trace }: { trace: Partial<Record<AgentName, Progres
         );
       })}
     </ol>
+    {Object.keys(trace).length > 0 && (
+      <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">
+        Providers: {formatUsage(usageByProvider(Object.values(trace).flatMap((e) => e?.models ?? [])))}
+      </p>
+    )}
+    </>
   );
 }

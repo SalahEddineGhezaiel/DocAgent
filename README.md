@@ -13,7 +13,7 @@ Stack: Next.js (App Router), TypeScript, Tailwind, shadcn/ui, Vercel AI SDK with
 
 ```bash
 npm install
-cp .env.local.example .env.local   # then fill in GEMINI_API_KEY and GROQ_API_KEY
+cp .env.local.example .env.local   # then fill in GEMINI_API_KEY and GROQ_API_KEY (OPENROUTER_API_KEY optional)
 npm run dev                        # http://localhost:3000
 ```
 
@@ -24,7 +24,7 @@ npm run dev                        # http://localhost:3000
 | `npm run build-kb` | Rebuilds `data/kb-index.json` from `knowledge/*.md` (run after editing the knowledge base; commit the result) |
 | `npm run eval` | Runs the pipeline on every `fixtures/*.md`, one at a time, and grades it against its `*.expected.md` answer key (sections "Expected findings", "Must NOT flag" and "Ask questions", graded by an LLM judge): found / missed / false positives, precision, recall, Ask accuracy. `npm run eval -- <name>` runs only matching fixtures |
 | `npm test` | Tests for the code-only logic (no API calls) |
-| `GET /api/health` | `{ ok, keys: { gemini, groq } }`: whether each API key is set (no AI calls) |
+| `GET /api/health` | `{ ok, keys: { gemini, groq, openrouter } }`: whether each API key is set (no AI calls; `ok` needs Gemini and Groq) |
 | `npm run build` | Production build |
 
 ## How to integrate
@@ -40,7 +40,7 @@ Copy these into your Next.js (App Router) app, keeping the paths:
 - `data/kb-index.json` (your knowledge base: put your reference `.md` files in `knowledge/` and run `npm run build-kb`, or ship an empty `[]` to skip the check)
 - `components/docagent/` and the shadcn components it uses: `components/ui/{button,badge,tabs,textarea}.tsx`
 
-Install the dependencies: `ai @ai-sdk/google @ai-sdk/groq zod sonner lucide-react`, plus shadcn/ui and Tailwind. Copy `"allowImportingTsExtensions": true` into your `tsconfig.json` too, because `lib/` imports use `.ts` extensions. Set `GEMINI_API_KEY` and `GROQ_API_KEY` as server environment variables; they are never sent to the browser.
+Install the dependencies: `ai @ai-sdk/google @ai-sdk/groq @ai-sdk/openai-compatible zod sonner lucide-react`, plus shadcn/ui and Tailwind. Copy `"allowImportingTsExtensions": true` into your `tsconfig.json` too, because `lib/` imports use `.ts` extensions. Set `GEMINI_API_KEY` and `GROQ_API_KEY` (and optionally `OPENROUTER_API_KEY`) as server environment variables; they are never sent to the browser.
 
 ### 2. Use the component
 

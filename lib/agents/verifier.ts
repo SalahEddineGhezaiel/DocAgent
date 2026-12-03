@@ -1,4 +1,4 @@
-import { generateStructured, verifierModels, type Family, type OnModel } from "../models.ts";
+import { generateStructured, verifierModels, type OnModel, type Provider } from "../models.ts";
 import { formatBlocks } from "../ingest.ts";
 import {
   verifierSchema,
@@ -60,8 +60,8 @@ export function applyVerdicts(edits: Edit[], issues: Issue[], verdicts: Verdict[
 }
 
 /** Which family produced each finding: the trace's model for that step. Code-made contradictions have none. */
-export type Producers = { edits?: Family; missing?: Family; kbJudge?: Family };
-const producerOf = (id: string, issues: Issue[], p: Producers): Family | null => {
+export type Producers = { edits?: Provider; missing?: Provider; kbJudge?: Provider };
+const producerOf = (id: string, issues: Issue[], p: Producers): Provider | null => {
   if (id.startsWith("e")) return p.edits ?? "groq";
   const issue = issues[Number(id.slice(1))];
   if (issue.kind === "contradiction") return null;
@@ -107,7 +107,7 @@ export async function verifyFindings(blocks: Block[], edits: Edit[], issues: Iss
  * Checks the Reporter's claims. Unsupported key points are removed; if the tldr or the summary is
  * unsupported, `regenerate` lists the claims to avoid so the caller can ask the Reporter again.
  */
-export async function verifySummary(report: Report, blocks: Block[], issues: Issue[], producer: Family, onModel: OnModel) {
+export async function verifySummary(report: Report, blocks: Block[], issues: Issue[], producer: Provider | undefined, onModel: OnModel) {
   const claims: [string, string][] = [["tldr", report.tldr], ["summary", report.summary], ...report.keyPoints.map((k, i) => [`k${i}`, k] as [string, string])];
   const output = await generateStructured(verifierModels(producer), "summary-check", onModel, {
     system: SUMMARY_SYSTEM,

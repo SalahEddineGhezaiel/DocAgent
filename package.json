@@ -16,6 +16,7 @@
   "dependencies": {
     "@ai-sdk/google": "^4.0.130",
     "@ai-sdk/groq": "^4.0.90",
+    "@ai-sdk/openai-compatible": "^3.0.98",
     "@base-ui/react": "^1.9.0",
     "ai": "^7.0.187",
     "class-variance-authority": "^0.7.1",

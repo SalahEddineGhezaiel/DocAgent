@@ -27,7 +27,8 @@ test("keywordSearch ranks by shared terms (accents and case ignored) and leaves 
   assert.deepEqual(keywordSearch(chunks, "Qui s'occupe des AFFICHES ?", 1).map((h) => h.id), ["b3"]);
   assert.deepEqual(keywordSearch(chunks, "prix billets", 5), []);
 });
-import { familyOf } from "../lib/models.ts";
+import { providerOf } from "../lib/models.ts";
+import { formatUsage, usageByProvider } from "../lib/usage.ts";
 
 test("applyVerdicts: drops rejected/low-confidence findings; never a contradiction; 'missing' only with a real quote", () => {
   const blocks = [{ id: "b1", type: "paragraph" as const, text: "La réunion a eu lieu le 9 décembre 2026." }];
@@ -66,10 +67,20 @@ test("applyVerdicts: drops rejected/low-confidence findings; never a contradicti
   ]);
 });
 
-test("familyOf maps trace model ids to the provider family", () => {
-  assert.equal(familyOf("gemini-3.1-flash-lite"), "gemini");
-  assert.equal(familyOf("openai/gpt-oss-120b"), "groq");
-  assert.equal(familyOf(undefined), "groq");
+test("providerOf reads the SDK provider id; usageByProvider sums calls, failures and tokens", () => {
+  const m = (provider: string) => ({ provider, modelId: "x" }) as unknown as LanguageModel;
+  assert.equal(providerOf(m("google.generative-ai")), "gemini");
+  assert.equal(providerOf(m("groq.chat")), "groq");
+  assert.equal(providerOf(m("openrouter.chat")), "openrouter");
+  const use = (provider: "groq" | "gemini" | "openrouter", tokens: number, error?: string) =>
+    ({ step: "s", model: "m", provider, ms: 1, tokens, error });
+  const usage = usageByProvider([use("groq", 1000), use("groq", 500, "429"), use("gemini", 2000, "503"), use("openrouter", 300)]);
+  assert.deepEqual(usage, {
+    groq: { calls: 2, failed: 1, tokens: 1500 },
+    gemini: { calls: 1, failed: 1, tokens: 2000 },
+    openrouter: { calls: 1, failed: 0, tokens: 300 },
+  });
+  assert.equal(formatUsage(usage), "groq 2 calls (1 failed) ~1.5k tok · gemini 1 call (1 failed) ~2.0k tok · openrouter 1 call ~0.3k tok");
 });
 import { embedWithCache, embeddingStats, resetEmbeddingStats } from "../lib/rag/embed.ts";
 import { mkdtempSync, rmSync } from "node:fs";
