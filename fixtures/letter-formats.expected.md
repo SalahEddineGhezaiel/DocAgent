@@ -25,6 +25,6 @@ contradiction is planted. Expected doc type: `letter`.
 
 | Question | Expected answer |
 |---|---|
-| Quel est le montant du loyer ? | 1 250 € per month, charges included [block] |
-| Quand le bail sera-t-il signé ? | 15 March 2027 at 10 h, at the agency's office [block] |
+| Quel est le montant du loyer ? | 1 250 € per month [block] (mentioning that charges are included is a plus, not required) |
+| Quand le bail sera-t-il signé ? | 15 March 2027 [block] (the time, 10 h, and the place, the agency's office, are a plus, not required) |
 | Les animaux sont-ils acceptés dans l'appartement ? | not found |

@@ -14,7 +14,7 @@ const FINDINGS_SYSTEM = `You are a strict reviewer of findings produced by other
 You receive the document blocks ([b1] …; "##" marks a heading, "-" a list item) and numbered findings. Judge only the findings listed under "Judge these"; the others are context.
 For each one return keep, a confidence from 0 to 1 that it is correct and useful, and a short reason. Drop it (keep = false) when:
 - it reports the same problem as another finding (keep the clearest one, drop the others);
-- it is an edit that adds, removes or changes meaning, facts, names, numbers or dates, or rewrites text that was already correct and clear (a spelling or grammar correction that keeps the meaning is exactly what edits are for: keep it when the original really is wrong);
+- it is an edit that adds, removes or changes meaning, facts, names, numbers or dates, or rewrites text that was already correct and clear (a spelling or grammar correction that keeps the meaning is exactly what edits are for: keep it when the original really is wrong; a "simplify" edit that splits or shortens a long sentence, about 35 words or more, is useful even when the original is grammatical: keep it when the suggestion keeps the meaning);
 - it cites a reference excerpt that does not support it, or applies a rule to something the rule is not about;
 - you cannot check it against the text.
 "missing" findings follow one rule only: drop one ONLY if the document actually gives the information, and put the exact text that gives it in quote. Never drop a missing item because you think the field is not required: the checklist and the reference rules decide what is required. Otherwise keep it.
