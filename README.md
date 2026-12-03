@@ -40,7 +40,7 @@ Copy these into your Next.js (App Router) app, keeping the paths:
 - `data/kb-index.json` (your knowledge base: put your reference `.md` files in `knowledge/` and run `npm run build-kb`, or ship an empty `[]` to skip the check)
 - `components/docagent/` and the shadcn components it uses: `components/ui/{button,badge,tabs,textarea}.tsx`
 
-Install the dependencies: `ai @ai-sdk/google @ai-sdk/groq @ai-sdk/openai-compatible zod sonner lucide-react`, plus shadcn/ui and Tailwind. Copy `"allowImportingTsExtensions": true` into your `tsconfig.json` too, because `lib/` imports use `.ts` extensions. Set `GEMINI_API_KEY` and `GROQ_API_KEY` (and optionally `ZAI_API_KEY`) as server environment variables; they are never sent to the browser.
+Install the dependencies: `ai @ai-sdk/google @ai-sdk/groq @ai-sdk/openai-compatible @huggingface/transformers zod sonner lucide-react` (and copy the `serverExternalPackages` / `outputFileTracing*` settings from `next.config.ts`), plus shadcn/ui and Tailwind. Copy `"allowImportingTsExtensions": true` into your `tsconfig.json` too, because `lib/` imports use `.ts` extensions. Set `GEMINI_API_KEY` and `GROQ_API_KEY` (and optionally `ZAI_API_KEY`) as server environment variables; they are never sent to the browser.
 
 ### 2. Use the component
 

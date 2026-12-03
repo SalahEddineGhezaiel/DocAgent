@@ -1,28 +1,31 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { embedMany } from "ai";
-import { EMBEDDING_DIMENSIONS, MODELS } from "../models.ts";
+import { env, pipeline, type FeatureExtractionPipeline } from "@huggingface/transformers";
+import { EMBEDDING_MODEL } from "../models.ts";
 
 type TaskType = "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY";
 
-// The free Gemini tier allows ~1 000 embedded texts per day, and every eval run re-embeds the same
-// fixtures: embeddings are cached by text hash, in memory always, and on disk outside production
-// (dev server, scripts, eval). Vercel's filesystem is read-only, so production uses memory only.
+// Embeddings run locally with transformers.js: no API key and no quota. The model (~120 MB) is downloaded
+// once into a cache folder; Vercel's filesystem is read-only except /tmp.
+env.cacheDir = process.env.NODE_ENV === "production" ? "/tmp/transformers-cache" : path.join(".cache", "transformers");
+
+// Results are also cached by text hash, in memory always and on disk outside production (dev, scripts,
+// eval), so re-runs do not recompute them.
 // shortcut: the memory cache grows without bound per server instance; cap it if documents get large or many.
 const DISK_DIR = process.env.NODE_ENV === "production" ? null : path.join(".cache", "embeddings");
 const memory = new Map<string, number[]>();
 
-/** Counters since start (or the last reset): texts sent to the API, API calls, texts served from cache. */
+/** Counters since start (or the last reset): texts embedded, batches, texts served from cache. */
 export const embeddingStats = { texts: 0, calls: 0, cacheHits: 0 };
 export const resetEmbeddingStats = () => Object.assign(embeddingStats, { texts: 0, calls: 0, cacheHits: 0 });
 export const formatEmbeddingStats = () =>
-  `embeddings: ${embeddingStats.texts} texts sent in ${embeddingStats.calls} calls, ${embeddingStats.cacheHits} from cache`;
+  `embeddings: ${embeddingStats.texts} texts embedded in ${embeddingStats.calls} batches, ${embeddingStats.cacheHits} from cache`;
 
 const keyOf = (text: string, taskType: TaskType) =>
-  createHash("sha256").update(`${MODELS.embeddings.modelId}|${EMBEDDING_DIMENSIONS}|${taskType}|${text}`).digest("hex");
+  createHash("sha256").update(`${EMBEDDING_MODEL}|${taskType}|${text}`).digest("hex");
 
-/** Embeds only the texts missing from the cache, in one batched call, and stores the results. */
+/** Embeds only the texts missing from the cache, in one batch, and stores the results. */
 export async function embedWithCache(
   values: string[],
   taskType: TaskType,
@@ -57,16 +60,21 @@ export async function embedWithCache(
   return keys.map((k) => memory.get(k)!);
 }
 
-// Gemini embeds documents and queries differently; using the matching task type improves retrieval.
+// One model instance per process, loaded on first use (a few seconds; the first download takes longer).
+let extractor: Promise<FeatureExtractionPipeline> | null = null;
+const loadExtractor = () => {
+  extractor ??= pipeline("feature-extraction", EMBEDDING_MODEL, { dtype: "q8" });
+  extractor.catch(() => (extractor = null)); // a failed load is retried next time
+  return extractor;
+};
+
+// e5 models expect "query: " and "passage: " prefixes: questions and documents are embedded differently.
 function embedTexts(values: string[], taskType: TaskType) {
   if (!values.length) return Promise.resolve([]);
   return embedWithCache(values, taskType, async (texts) => {
-    const { embeddings } = await embedMany({
-      model: MODELS.embeddings,
-      values: texts,
-      providerOptions: { google: { taskType, outputDimensionality: EMBEDDING_DIMENSIONS } },
-    });
-    return embeddings;
+    const prefix = taskType === "RETRIEVAL_QUERY" ? "query: " : "passage: ";
+    const output = await (await loadExtractor())(texts.map((t) => prefix + t), { pooling: "mean", normalize: true });
+    return output.tolist() as number[][];
   });
 }
 

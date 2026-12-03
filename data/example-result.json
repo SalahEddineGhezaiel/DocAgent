@@ -1,5 +1,5 @@
 {
- "savedAt": "2026-12-03T22:19:48.784Z",
+ "savedAt": "2026-12-03T22:53:35.251Z",
  "result": {
   "blocks": [
    {
@@ -71,12 +71,13 @@
   "analysis": {
    "docType": "meeting_report",
    "language": "fr",
-   "audience": "membres du comité d'organisation",
+   "audience": "comité d'organisation",
    "sections": [
     {
      "title": "Compte rendu de réunion — Festival Solidaire 2026",
      "blockIds": [
-      "b1"
+      "b1",
+      "b2"
      ]
     },
     {
@@ -118,27 +119,20 @@
    ],
    "readingLevel": "intermédiaire",
    "topics": [
-    "organisation du festival",
-    "inscriptions des associations",
-    "budget du stand d'accueil",
-    "communication et promotion",
-    "décisions prises"
+    "organisation générale",
+    "inscriptions",
+    "budget",
+    "communication",
+    "décisions"
    ]
   },
   "edits": [
    {
-    "blockId": "b4",
-    "kind": "spelling",
-    "original": "accueilera",
-    "suggestion": "accueillera",
-    "reason": "orthographe correcte"
-   },
-   {
     "blockId": "b10",
     "kind": "simplify",
     "original": "Youssef s'occupe des affiches et des réseaux sociaux, il faudrait que les affiches soient prêtes assez tôt pour que les associations et le public puissent être informés à temps et que la communication sur les réseaux sociaux puisse commencer avant les vacances, ce qui permettrait d'avoir plus de visibilité.",
-    "suggestion": "Youssef s'occupe des affiches et des réseaux sociaux. Il faut que les affiches soient prêtes assez tôt pour que les associations et le public soient informés à temps. La communication sur les réseaux sociaux peut alors commencer avant les vacances, ce qui augmente la visibilité.",
-    "reason": "Réduire la longueur et les clauses imbriquées pour plus de clarté"
+    "suggestion": "Youssef s'occupe des affiches et des réseaux sociaux. Il faudrait que les affiches soient prêtes assez tôt pour que les associations et le public soient informés à temps. La communication sur les réseaux sociaux devrait alors commencer avant les vacances, ce qui permettrait d'avoir plus de visibilité.",
+    "reason": "La phrase était trop longue et contenait plusieurs clauses imbriquées, ce qui compliquait la lecture."
    }
   ],
   "issues": [
@@ -161,15 +155,29 @@
     "severity": "medium",
     "description": "La date précise de la réunion n'est pas indiquée.",
     "blockIds": [
-     "b1"
+     "b13"
     ],
-    "evidence": [],
+    "evidence": [
+     "[b13] La prochaine réunion aura lieu dans deux semaines."
+    ],
     "kbSources": []
    },
    {
     "kind": "missing",
     "severity": "medium",
-    "description": "Date et lieu de la prochaine réunion sont imprécis.",
+    "description": "La date limite est vague (\"la semaine prochaine\" sans précision).",
+    "blockIds": [
+     "b6"
+    ],
+    "evidence": [
+     "[b6] Le formulaire sera envoyé par Lina la semaine prochaine."
+    ],
+    "kbSources": []
+   },
+   {
+    "kind": "missing",
+    "severity": "medium",
+    "description": "La date et le lieu de la prochaine réunion ne sont pas spécifiés.",
     "blockIds": [
      "b13"
     ],
@@ -177,6 +185,36 @@
      "[b13] La prochaine réunion aura lieu dans deux semaines."
     ],
     "kbSources": []
+   },
+   {
+    "kind": "kb_conflict",
+    "severity": "medium",
+    "description": "Le règlement autorise un maximum de 50 bénévoles, mais la fact 2 indique environ 60 bénévoles.",
+    "blockIds": [
+     "b4"
+    ],
+    "evidence": [
+     "[b4] environ 60 bénévoles",
+     "[kb:reglement-festival#2] Chaque édition accueille au maximum 50 bénévoles, pour des raisons d'assurance. Chaque bénévole doit signer la charte avant le début du festival."
+    ],
+    "kbSources": [
+     "reglement-festival#2"
+    ]
+   },
+   {
+    "kind": "kb_conflict",
+    "severity": "medium",
+    "description": "La date limite d'inscription est le 15 janvier 2027, mais la fact 3 indique le 20 janvier 2027.",
+    "blockIds": [
+     "b6"
+    ],
+    "evidence": [
+     "[b6] 20 janvier 2027",
+     "[kb:reglement-festival#1] Les inscriptions des associations participantes sont ouvertes du 1er décembre 2026 au 15 janvier 2027 inclus. Aucune inscription ne sera acceptée après cette date."
+    ],
+    "kbSources": [
+     "reglement-festival#1"
+    ]
    }
   ],
   "structured": {
@@ -189,51 +227,58 @@
      "Karim"
     ],
     "location": "salle des fêtes de la ville",
-    "expected_volunteers": 60,
+    "volunteers_count": 60,
     "registration_deadline": "2027-01-20",
-    "budget_total": 1200,
-    "budget_updated": 1500,
-    "communication_leader": "Youssef",
-    "next_meeting_date": "2026-12-17"
+    "responsible_for_registration_form": "Lina",
+    "welcome_stand_budget": 1500,
+    "welcome_stand_expenses": [
+     "décoration",
+     "boissons",
+     "impression des affiches"
+    ],
+    "communication_responsible": "Youssef",
+    "communication_tasks": [
+     "affiches",
+     "réseaux sociaux"
+    ],
+    "next_meeting_in": "deux semaines"
    }
   },
   "report": {
-   "tldr": "Le procès‑verbal du comité d’organisation du Festival Solidaire 2026 présente une contradiction sur le budget du stand d’accueil et manque de précision sur les dates et lieux des réunions.",
-   "summary": "Le document détaille l’organisation du Festival Solidaire 2026, indiquant la salle des fêtes comme lieu, un effectif de 60 bénévoles, des inscriptions ouvertes jusqu’au 20 janvier 2027, et un budget alloué de 1 200 € (qui est ensuite ajusté à 1 500 €), ainsi que la responsabilité de Youssef pour les affiches et réseaux sociaux. Cependant, il y a une contradiction de budget pour le stand d’accueil et des informations manquantes concernant les dates précises et le lieu de la prochaine réunion, ainsi que l’absence d’indication exacte de la date de cette réunion.",
+   "tldr": "Le compte rendu de réunion du comité d'organisation du Festival Solidaire 2026 présente des incohérences sur le budget du stand d'accueil, la capacité de bénévoles et les dates, ainsi que des informations manquantes sur la date exacte de la prochaine réunion.",
+   "summary": "Le procès‑verbal indique que le festival se tiendra à la salle des fêtes avec environ 60 bénévoles, un budget alloué de 1 200 € (qui est ensuite fixé à 1 500 €), et que les associations peuvent s’inscrire jusqu’au 20 janvier 2027, bien que le règlement impose un maximum de 50 bénévoles et un délai de 15 janvier 2027. La date précise de la prochaine réunion, ainsi que le lieu, ne sont pas indiqués.",
    "keyPoints": [
-    "Lieu du festival : salle des fêtes de la ville.",
-    "Effectif prévisionnel : 60 bénévoles.",
-    "Inscriptions ouvertes jusqu’au 20 janvier 2027.",
-    "Budget du stand d’accueil initialement annoncé à 1 200 € puis corrigé à 1 500 € (contradiction).",
-    "Responsabilités de Youssef pour affiches et réseaux sociaux."
+    "Budget du stand d’accueil : 1 200 € ≠ 1 500 € (contradiction).",
+    "Capacité de bénévoles : 60 > 50 autorisés (conflit).",
+    "Date limite d’inscription : 20 janvier 2027 ≠ 15 janvier 2027 (conflit).",
+    "Date exacte et lieu de la prochaine réunion manquants."
    ]
   },
   "score": {
    "status": "complete",
-   "before": 76,
-   "afterEdits": 80
+   "before": 63,
+   "afterEdits": 65
   },
   "failedAgents": [],
-  "removed": [
-   {
-    "kind": "issue",
-    "text": "missing (low) [b6] La date limite de l'action n'est pas précise. — evidence: [b6] Le formulaire sera envoyé par Lina la semaine prochaine.",
-    "reason": "The document does give the exact deadline, so this finding is not missing. Present: \"Les associations peuvent s'inscrire jusqu'au 20 janvier 2027.\"",
-    "confidence": 0.99
-   }
-  ],
+  "removed": [],
   "usage": {
    "groq": {
-    "calls": 10,
+    "calls": 11,
+    "failed": 2,
+    "skipped": 3,
+    "tokens": 16012
+   },
+   "zai": {
+    "calls": 3,
     "failed": 1,
-    "skipped": 2,
-    "tokens": 12547
+    "skipped": 0,
+    "tokens": 5141
    },
    "gemini": {
-    "calls": 2,
-    "failed": 2,
+    "calls": 1,
+    "failed": 1,
     "skipped": 0,
-    "tokens": 4228
+    "tokens": 2425
    }
   }
  },
@@ -241,100 +286,138 @@
   "analyst": {
    "agent": "analyst",
    "status": "done",
-   "ms": 752,
+   "ms": 793,
    "count": 6,
    "models": [
     {
      "step": "analysis",
      "model": "openai/gpt-oss-20b",
      "provider": "groq",
-     "ms": 752,
-     "tokens": 1008
+     "ms": 793,
+     "tokens": 937
     }
    ]
   },
   "editor": {
    "agent": "editor",
    "status": "done",
-   "ms": 686,
-   "count": 2,
+   "ms": 1082,
+   "count": 1,
    "models": [
     {
      "step": "edits",
      "model": "openai/gpt-oss-20b",
      "provider": "groq",
-     "ms": 685,
-     "tokens": 1251
+     "ms": 1081,
+     "tokens": 1432
     }
    ]
   },
   "consistency": {
    "agent": "consistency",
    "status": "done",
-   "ms": 3016,
-   "count": 4,
+   "ms": 5286,
+   "count": 6,
    "models": [
-    {
-     "step": "facts",
-     "model": "openai/gpt-oss-120b",
-     "provider": "groq",
-     "ms": 2157,
-     "tokens": 1632
-    },
     {
      "step": "missing",
      "model": "openai/gpt-oss-120b",
      "provider": "groq",
-     "ms": 2529,
-     "tokens": 2021
+     "ms": 2587,
+     "tokens": 1932
+    },
+    {
+     "step": "facts",
+     "model": "openai/gpt-oss-120b",
+     "provider": "groq",
+     "ms": 3186,
+     "tokens": 2247
     },
     {
      "step": "names",
      "model": "openai/gpt-oss-120b",
      "provider": "groq",
-     "ms": 74,
-     "tokens": 1320,
-     "error": "429 Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01m665r3wnetgshpcv2dbmatc5` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198520, Requested 1489. Please try again in 3.888s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing"
+     "ms": 431,
+     "tokens": 1362,
+     "error": "429 Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01m665r3wnetgshpcv2dbmatc5` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 200000, Requested 1370. Please try again in 9m51.84s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing"
     },
     {
      "step": "names",
      "model": "openai/gpt-oss-20b",
      "provider": "groq",
-     "ms": 411,
-     "tokens": 531
+     "ms": 1025,
+     "tokens": 740
+    },
+    {
+     "step": "kb-gate",
+     "model": "openai/gpt-oss-120b",
+     "provider": "groq",
+     "ms": 0,
+     "skipped": true,
+     "error": "skipped: unavailable until 23:02 UTC"
+    },
+    {
+     "step": "kb-gate",
+     "model": "openai/gpt-oss-20b",
+     "provider": "groq",
+     "ms": 250,
+     "tokens": 793
+    },
+    {
+     "step": "kb-judge",
+     "model": "openai/gpt-oss-120b",
+     "provider": "groq",
+     "ms": 0,
+     "skipped": true,
+     "error": "skipped: unavailable until 23:02 UTC"
+    },
+    {
+     "step": "kb-judge",
+     "model": "openai/gpt-oss-20b",
+     "provider": "groq",
+     "ms": 388,
+     "tokens": 1515
     }
    ],
    "notes": [
-    "Knowledge-base check skipped: the embedding service is unavailable right now."
+    "Knowledge base applies: reglement-festival (best similarity: reglement-festival 0.90)"
    ]
   },
   "structurer": {
    "agent": "structurer",
    "status": "done",
-   "ms": 626,
-   "count": 8,
+   "ms": 5753,
+   "count": 10,
    "models": [
     {
      "step": "fields",
-     "model": "openai/gpt-oss-20b",
-     "provider": "groq",
-     "ms": 625,
-     "tokens": 814
+     "model": "glm-4.5-flash",
+     "provider": "zai",
+     "ms": 5753,
+     "tokens": 948
     }
    ]
   },
   "verifier": {
    "agent": "verifier",
    "status": "done",
-   "ms": 833,
-   "count": 1,
+   "ms": 9804,
+   "count": 0,
    "models": [
+    {
+     "step": "findings (groq → other family)",
+     "model": "glm-4.5-flash",
+     "provider": "zai",
+     "ms": 5805,
+     "tokens": 2425,
+     "error": "No object generated: response did not match schema."
+    },
     {
      "step": "findings (groq → other family)",
      "model": "gemini-3.1-flash-lite",
      "provider": "gemini",
-     "ms": 109,
-     "tokens": 2202,
+     "ms": 186,
+     "tokens": 2425,
      "error": "403 The Gemini API free tier is not available for this project. To use the Gemini API, please set up billing to upgrade to the paid tier at https://aistudio.google.com/billing. For more information, see https://ai.google.dev/gemini-api/docs/troubleshooting#project-unavailable."
     },
     {
@@ -343,52 +426,44 @@
      "provider": "groq",
      "ms": 0,
      "skipped": true,
-     "error": "skipped: unavailable until 22:19 UTC"
+     "error": "skipped: unavailable until 23:02 UTC"
     },
     {
      "step": "findings (groq → other family)",
      "model": "openai/gpt-oss-20b",
      "provider": "groq",
-     "ms": 723,
-     "tokens": 1673
+     "ms": 1263,
+     "tokens": 2425,
+     "error": "400 Generated JSON does not match the expected schema. Please adjust your prompt. See 'failed_generation' for more details. Error: jsonschema: '/verdicts/3' does not validate with /properties/verdicts/items/required: missing properties: 'quote'"
+    },
+    {
+     "step": "findings (groq → other family)",
+     "model": "qwen/qwen3.8-27b",
+     "provider": "groq",
+     "ms": 2547,
+     "tokens": 1630
     }
    ]
   },
   "reporter": {
    "agent": "reporter",
    "status": "done",
-   "ms": 10051,
+   "ms": 18360,
    "count": 1,
    "models": [
     {
      "step": "summary",
      "model": "openai/gpt-oss-20b",
      "provider": "groq",
-     "ms": 428,
-     "tokens": 920
+     "ms": 10064,
+     "tokens": 999
     },
     {
      "step": "summary-check",
-     "model": "gemini-3.1-flash-lite",
-     "provider": "gemini",
-     "ms": 97,
-     "tokens": 2026,
-     "error": "403 The Gemini API free tier is not available for this project. To use the Gemini API, please set up billing to upgrade to the paid tier at https://aistudio.google.com/billing. For more information, see https://ai.google.dev/gemini-api/docs/troubleshooting#project-unavailable."
-    },
-    {
-     "step": "summary-check",
-     "model": "openai/gpt-oss-120b",
-     "provider": "groq",
-     "ms": 0,
-     "skipped": true,
-     "error": "skipped: unavailable until 22:19 UTC"
-    },
-    {
-     "step": "summary-check",
-     "model": "openai/gpt-oss-20b",
-     "provider": "groq",
-     "ms": 9526,
-     "tokens": 1377
+     "model": "glm-4.5-flash",
+     "provider": "zai",
+     "ms": 8295,
+     "tokens": 1768
     }
    ]
   }

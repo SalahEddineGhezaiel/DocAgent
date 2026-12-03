@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chunkMarkdown } from "../lib/rag/chunk.ts";
 import { embedDocuments, formatEmbeddingStats } from "../lib/rag/embed.ts";
+import { EMBEDDING_MODEL } from "../lib/models.ts";
 
 const files = (await readdir("knowledge")).filter((f) => f.endsWith(".md")).sort();
 if (!files.length) throw new Error("No .md files in knowledge/");
@@ -15,7 +16,7 @@ for (const file of files) {
 }
 
 const embeddings = await embedDocuments(chunks.map((c) => c.text));
-const index = chunks.map((c, i) => ({ ...c, embedding: embeddings[i] }));
+const index = chunks.map((c, i) => ({ ...c, model: EMBEDDING_MODEL, embedding: embeddings[i] }));
 
 await mkdir("data", { recursive: true });
 await writeFile("data/kb-index.json", JSON.stringify(index) + "\n");

@@ -42,7 +42,7 @@ export async function gateKnowledgeBase(
   const { best, candidates } = hits
     ? sourcesAboveThreshold(hits, KB_MIN_SIMILARITY)
     : { best: new Map<string, number>(), candidates: [...new Set(kb.map((c) => c.source))] };
-  const scores = hits ? [...best].map(([s, v]) => `${s} ${v.toFixed(2)}`).join(", ") : "not measured, no embeddings";
+  const scores = hits ? [...best].map(([s, v]) => `${s} ${v.toFixed(2)}`).join(", ") : "similarity step skipped";
   let applicable = new Set<string>();
   if (candidates.length) {
     // Gate 2: one LLM yes/no per candidate source, from the document's start and each source's outline.

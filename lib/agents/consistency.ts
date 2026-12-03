@@ -4,6 +4,7 @@ import { formatBlocks } from "../ingest.ts";
 import { embedQueries } from "../rag/embed.ts";
 import { knowledgeBaseWith, search, type Hit } from "../rag/store.ts";
 import { gateKnowledgeBase } from "../rag/gate.ts";
+import { keywordSearch } from "../rag/bm25.ts";
 import type { EmbeddedChunk } from "../rag/chunk.ts";
 import {
   canonicalNamesSchema,
@@ -54,7 +55,7 @@ Report a finding only when an excerpt clearly applies to the fact and:
 - kind "kb_conflict": the fact violates or contradicts it (e.g. a deadline later than the rule allows, a count above a maximum);
 - kind "missing": it requires something about the fact that the document does not state (e.g. a required property of a venue).
 A value within an allowed limit is NOT a conflict. Ignore excerpts that do not apply to the fact. Report each problem once.
-For each finding return: factIndex, kind, severity, description (state the document's value and what the reference says), kbIds (the supporting excerpt ids, without "kb:").
+For each finding return: factIndex, kind, severity, description (state the document's value and what the reference says, in plain words for the reader: never mention fact numbers, indexes or excerpt ids), kbIds (the supporting excerpt ids, without "kb:").
 Write the descriptions in the output language.`;
 
 const KB_TOP_K = 3;
@@ -301,11 +302,20 @@ async function checkAgainstKb(
   note: (message: string) => void,
 ): Promise<Issue[]> {
   if (!facts.length || !kb.length) return [];
-  const queries = await embedQueries(facts.map((f) => `${f.entity} — ${f.attribute}: ${f.value}`));
-  const allHits = queries.map((q) => search(kb, q, KB_TOP_K));
+  const factTexts = facts.map((f) => `${f.entity} — ${f.attribute}: ${f.value}`);
+  // Embeddings unavailable (model cannot load): keyword search (BM25) per fact, and the gate skips its
+  // similarity step (the LLM decides alone), so rule conflicts are still found.
+  const vectors = await embedQueries(factTexts).catch((e) => {
+    console.warn("KB check: embeddings unavailable, keyword search used:", e instanceof Error ? e.message : e);
+    return null;
+  });
+  if (!vectors) note("Knowledge-base check used keyword search (embeddings unavailable).");
+  const allHits = vectors
+    ? vectors.map((q) => search(kb, q, KB_TOP_K))
+    : factTexts.map((t) => keywordSearch(kb, t, KB_TOP_K));
 
   const about = `Document type: ${analysis.docType}\nTopics: ${analysis.topics.join(", ")}`;
-  const gate = await gateKnowledgeBase(kb, allHits, blocks, about, MODELS.consistency, onModel);
+  const gate = await gateKnowledgeBase(kb, vectors ? allHits : null, blocks, about, MODELS.consistency, onModel);
   note(gate.note);
   if (!gate.applicable.size) return [];
   const applicable = gate.applicable;

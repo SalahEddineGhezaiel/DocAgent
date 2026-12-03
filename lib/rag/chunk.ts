@@ -1,5 +1,5 @@
 export type Chunk = { id: string; source: string; text: string };
-export type EmbeddedChunk = Chunk & { embedding: number[] };
+export type EmbeddedChunk = Chunk & { embedding: number[]; model?: string }; // model: set in data/kb-index.json
 
 // shortcut: ~4 characters per token instead of a real tokenizer; fine for sizing chunks.
 const MAX_CHARS = 500 * 4;

@@ -24,13 +24,14 @@ export const groqBig = groq("openai/gpt-oss-120b");
 // Each Groq model has its own per-minute and per-day limits: a third one keeps Groq usable when the
 // gpt-oss daily quotas run out. (The other free Groq models are speech, safety classifiers or 4k context.)
 export const groqQwen = groq("qwen/qwen3.8-27b");
-// First choice when ZAI_API_KEY is set: Z.ai's free GLM model (1.2 s in tests; the free glm-4.7-flash
-// answered in 87 s, over the 60 s call timeout).
+// Z.ai's free GLM model, when ZAI_API_KEY is set (1.2 s in tests; the free glm-4.7-flash answered in 87 s,
+// over the 60 s call timeout).
 export const zaiFlash = zai.chatModel("glm-4.5-flash");
-export const geminiEmbedding = google.embedding("gemini-embedding-001");
-// 768 of the model's 3072 dims: plenty for retrieval and keeps data/kb-index.json small.
-// Changing the model or size requires `npm run build-kb`.
-export const EMBEDDING_DIMENSIONS = 768;
+
+// Embeddings run locally (transformers.js, lib/rag/embed.ts): no API key, no quota. Gemini embeddings now
+// need billing, and Z.ai's API has no embedding model. Changing the model requires `npm run build-kb`
+// (the store refuses an index built with another model).
+export const EMBEDDING_MODEL = "Xenova/multilingual-e5-small"; // 384 dims, French + English, ~120 MB once
 
 // Groq reasoning effort per model (each model accepts its own values).
 const REASONING_EFFORT: Record<string, "none" | "default" | "low"> = {
@@ -40,26 +41,25 @@ const REASONING_EFFORT: Record<string, "none" | "default" | "low"> = {
 };
 
 // Optional providers join the chains only when their key is set (no 401 on every call otherwise).
-const zaiFirst = process.env.ZAI_API_KEY ? [zaiFlash] : [];
+const glm = process.env.ZAI_API_KEY ? [zaiFlash] : [];
 
 // Routing table: first = preferred, the next ones are tried when a call fails (timeout, rate limit, invalid JSON).
-// Z.ai first when configured, then Groq (rate limits are per model, so all three Groq models), then Gemini
-// (slow free tier, low per-minute limits). OpenRouter was tried as a last resort and removed: its free
-// models failed real pipeline calls even in JSON mode ("No output generated", schema mismatches).
-const fromGroqFast = [...zaiFirst, groqFast, groqBig, groqQwen, geminiFlash];
-const fromGroqBig = [...zaiFirst, groqBig, groqFast, groqQwen, geminiFlash];
+// The Groq gpt-oss models first, then GLM (it missed obvious edits and hits 429 on parallel calls, so it is
+// not first), then Qwen, then Gemini (slow free tier). GLM stays first for the Structurer, where it did well.
+// OpenRouter was tried and removed: its free models failed real pipeline calls even in JSON mode.
+const fromGroqFast = [groqFast, groqBig, ...glm, groqQwen, geminiFlash];
+const fromGroqBig = [groqBig, groqFast, ...glm, groqQwen, geminiFlash];
 export const MODELS = {
   analyst: fromGroqFast,
-  editor: fromGroqFast, // Gemini was the slowest step (12–52 s)
+  editor: fromGroqFast,
   consistency: fromGroqBig, // fact extraction, missing-info check, knowledge-base judging
-  structurer: fromGroqFast,
+  structurer: [...glm, groqFast, groqBig, groqQwen, geminiFlash],
   reporter: fromGroqFast,
   // The Verifier checks a finding with another provider than the one that produced it: verifierModels
   // moves the producer's own models to the end of this list.
   verifier: fromGroqBig,
   ask: fromGroqBig, // /api/ask: KB gate + answer
   evalJudge: fromGroqBig, // npm run eval only
-  embeddings: geminiEmbedding,
 };
 
 /** Per LLM call. On timeout (or any error) callWithFallback moves on to the next model. */

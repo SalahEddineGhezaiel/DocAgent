@@ -2,9 +2,17 @@ import { cosineSimilarity } from "ai";
 import kbIndex from "../../data/kb-index.json" with { type: "json" };
 import { chunkMarkdown, type EmbeddedChunk } from "./chunk.ts";
 import { embedDocuments } from "./embed.ts";
+import { EMBEDDING_MODEL } from "../models.ts";
 
 /** The prebuilt knowledge base (`npm run build-kb`), bundled with the app. */
 export const KB_INDEX: EmbeddedChunk[] = kbIndex;
+
+/** Throws when the index was built with another embedding model: its vectors are not comparable. */
+export function assertIndexModel(index: EmbeddedChunk[] = KB_INDEX) {
+  if (index.length && index[0].model !== EMBEDDING_MODEL) {
+    throw new Error(`data/kb-index.json was built with ${index[0].model ?? "another embedding model"}; run npm run build-kb`);
+  }
+}
 
 export type Hit = EmbeddedChunk & { score: number };
 
@@ -23,6 +31,7 @@ export function search(chunks: EmbeddedChunk[], query: number[], k: number): Hit
 
 /** The prebuilt index plus extra reference documents sent with the request, embedded on the fly. */
 export async function knowledgeBaseWith(extraDocs: { name: string; text: string }[] = []): Promise<EmbeddedChunk[]> {
+  assertIndexModel();
   const chunks = extraDocs.flatMap((d) => chunkMarkdown(d.text, d.name));
   const embeddings = await embedDocuments(chunks.map((c) => c.text));
   return [...KB_INDEX, ...chunks.map((c, i) => ({ ...c, embedding: embeddings[i] }))];
