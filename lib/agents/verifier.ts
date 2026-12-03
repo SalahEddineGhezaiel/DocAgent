@@ -94,6 +94,7 @@ export async function verifyFindings(blocks: Block[], edits: Edit[], issues: Iss
             `Document excerpt:\n${excerpt}\n\nAll findings:\n${all.map(([id, t]) => `${id}: ${t}`).join("\n")}\n\n` +
             `Judge these: ${judged.map(([id]) => id).join(", ")}`,
           schema: verifierSchema, maxOutputTokens: 2000,
+    emptyIf: (o) => !o.verdicts.length && "no verdicts",
         });
         const ids = new Set(judged.map(([id]) => id));
         return output.verdicts.filter((v) => ids.has(v.id)); // a family's reviewer only decides for its own group
@@ -115,6 +116,7 @@ export async function verifySummary(report: Report, blocks: Block[], issues: Iss
       `Document excerpt:\n${formatBlocks(citedExcerpt(blocks, issues.flatMap((i) => i.blockIds)))}\n\nProblems found:\n${issues.map((i) => `- ${describeIssue(i)}`).join("\n") || "none"}\n\n` +
       `Claims:\n${claims.map(([id, t]) => `${id}: ${t}`).join("\n")}`,
     schema: verifierSchema, maxOutputTokens: 2000,
+    emptyIf: (o) => !o.verdicts.length && "no verdicts",
   });
   const byId = new Map(output.verdicts.map((v) => [v.id, v]));
   const removed: RemovedFinding[] = claims

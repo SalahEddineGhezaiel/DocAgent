@@ -29,5 +29,6 @@ export function reporter(
         ? `\n\nA reviewer found these earlier statements unsupported by the document; do not repeat their claims:\n${avoid.map((a) => `- ${a}`).join("\n")}`
         : ""),
     schema: reportLlmSchema, maxOutputTokens: 1500,
+    emptyIf: (o) => (!o.tldr.trim() || !o.summary.trim()) && "empty summary",
   });
 }

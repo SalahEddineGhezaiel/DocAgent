@@ -49,7 +49,7 @@ for (const [i, file] of files.entries()) {
   try {
     result = await runPipeline(text, (e: ProgressEvent) => {
       if (e.status !== "running") notes.push(...(e.notes ?? []));
-      if (e.status !== "running") for (const m of e.models ?? []) if (m.error) failures.push(`${e.agent}/${m.step} ${m.model} (${(m.ms / 1000).toFixed(1)} s): ${m.error.slice(0, 140)}`);
+      if (e.status !== "running") for (const m of e.models ?? []) if (m.error) failures.push(`${e.agent}/${m.step} ${m.model}${m.skipped ? " SKIPPED" : ` (${(m.ms / 1000).toFixed(1)} s)`}: ${m.error.slice(0, 140)}`);
       if (e.status === "failed") failures.push(`${e.agent} FAILED: ${(e.error ?? "").slice(0, 140)}`);
     });
     pipelineSeconds = (Date.now() - start) / 1000; // what a user waits for; judge and Ask are timed apart

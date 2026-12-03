@@ -13,6 +13,7 @@ export async function analyst(blocks: Block[], onModel: OnModel): Promise<Analys
     system: SYSTEM,
     prompt: formatBlocks(blocks),
     schema: analysisSchema, maxOutputTokens: 1500,
+    emptyIf: (o) => !o.sections.length && "no sections",
   });
   const ids = new Set(blocks.map((b) => b.id));
   return { ...output, sections: output.sections.map((s) => ({ ...s, blockIds: s.blockIds.filter((id) => ids.has(id)) })) };

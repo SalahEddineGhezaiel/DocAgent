@@ -76,9 +76,9 @@ test("providerOf reads the SDK provider id; usageByProvider sums calls, failures
     ({ step: "s", model: "m", provider, ms: 1, tokens, error });
   const usage = usageByProvider([use("groq", 1000), use("groq", 500, "429"), use("gemini", 2000, "503"), use("openrouter", 300)]);
   assert.deepEqual(usage, {
-    groq: { calls: 2, failed: 1, tokens: 1500 },
-    gemini: { calls: 1, failed: 1, tokens: 2000 },
-    openrouter: { calls: 1, failed: 0, tokens: 300 },
+    groq: { calls: 2, failed: 1, skipped: 0, tokens: 1500 },
+    gemini: { calls: 1, failed: 1, skipped: 0, tokens: 2000 },
+    openrouter: { calls: 1, failed: 0, skipped: 0, tokens: 300 },
   });
   assert.equal(formatUsage(usage), "groq 2 calls (1 failed) ~1.5k tok · gemini 1 call (1 failed) ~2.0k tok · openrouter 1 call ~0.3k tok");
 });
@@ -174,11 +174,86 @@ import { keepsFacts } from "../lib/agents/editor.ts";
 import { applyEdits } from "../lib/apply-edits.ts";
 import { chunkMarkdown } from "../lib/rag/chunk.ts";
 import { search } from "../lib/rag/store.ts";
-import { callWithFallback, generateStructured, reserveTokens, retryDelayMs, TPM_BUDGET, type ModelUse } from "../lib/models.ts";
+import {
+  callWithFallback,
+  generateStructured,
+  reserveTokens,
+  resetBreakers,
+  retryDelayMs,
+  retryHintMs,
+  skippedUntil,
+  tripBreaker,
+  TPM_BUDGET,
+  type ModelUse,
+} from "../lib/models.ts";
 import { citedExcerpt } from "../lib/agents/verifier.ts";
 import type { LanguageModel } from "ai";
 
 const noWait = async () => {};
+
+test("retryHintMs reads hours, minutes, seconds and milliseconds", () => {
+  assert.equal(retryHintMs("Please try again in 6.795s."), 6795);
+  assert.equal(retryHintMs("Please try again in 450ms"), 450);
+  assert.equal(retryHintMs("Please try again in 17m35.376s."), 1_055_376);
+  assert.equal(retryHintMs("Please try again in 1h2m3s"), 3_723_000);
+  assert.equal(retryHintMs("Please try again in 3m"), 180_000);
+  assert.equal(retryHintMs("Please try again later."), null);
+});
+
+test("circuit breaker: a daily limit or 3 rate limits in a minute make every agent skip the model until reset", async () => {
+  resetBreakers();
+  const rateLimit = (message: string) => Object.assign(new Error(message), { statusCode: 429 });
+  const now = 1_000_000;
+  // daily limit: skipped until the hinted reset
+  tripBreaker("daily-model", rateLimit("Rate limit reached on tokens per day (TPD). Please try again in 17m35s."), now);
+  assert.equal(skippedUntil("daily-model", now + 1000), now + 1_055_000);
+  assert.equal(skippedUntil("daily-model", now + 1_055_001), undefined); // reset passed: available again
+  // per-minute limits: the third one within a minute opens the breaker for at least a minute
+  for (const t of [0, 10_000]) assert.equal(tripBreaker("busy-model", rateLimit("Please try again in 2s"), now + t), undefined);
+  assert.equal(tripBreaker("busy-model", rateLimit("Please try again in 2s"), now + 20_000), now + 80_000);
+  // other errors never open it
+  assert.equal(tripBreaker("other-model", Object.assign(new Error("high demand"), { statusCode: 503 }), now), undefined);
+
+  // in callWithFallback: the open model is reported as skipped and not called; the next model answers
+  resetBreakers();
+  const [a, b] = ["breaker-a", "breaker-b"].map((modelId) => ({ modelId, provider: "groq.chat" }) as unknown as LanguageModel);
+  const calls: string[] = [];
+  const call = async (m: LanguageModel) => {
+    const id = (m as { modelId: string }).modelId;
+    calls.push(id);
+    if (id === "breaker-a") throw rateLimit("Rate limit reached for model on tokens per day (TPD): Limit 200000. Please try again in 3m17s.");
+    return "ok";
+  };
+  await callWithFallback([a, b], "facts", () => {}, call, noWait);
+  const uses: ModelUse[] = [];
+  await callWithFallback([a, b], "edits", (u) => uses.push(u), call, noWait);
+  assert.deepEqual(calls, ["breaker-a", "breaker-b", "breaker-b"]); // a called once (no same-model retry), then skipped
+  assert.equal(uses[0].skipped, true);
+  assert.match(uses[0].error!, /^skipped: unavailable until \d\d:\d\d UTC$/);
+  resetBreakers();
+});
+
+test("generateStructured treats an empty answer as a failed attempt and falls back", async () => {
+  const answering = (modelId: string, text: string) =>
+    new MockLanguageModelV4({
+      modelId,
+      doGenerate: async () => ({
+        content: [{ type: "text", text }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+        warnings: [],
+      }),
+    });
+  const uses: ModelUse[] = [];
+  const output = await generateStructured(
+    [answering("gives-up", '{"fields": []}'), answering("answers", '{"fields": ["event"]}')],
+    "fields",
+    (u) => uses.push(u),
+    { system: "s", prompt: "p", schema: z.object({ fields: z.array(z.string()) }), maxOutputTokens: 100, emptyIf: (o) => !o.fields.length && "no fields" },
+  );
+  assert.deepEqual(output, { fields: ["event"] });
+  assert.deepEqual(uses.map((u) => [u.model, u.error ?? "ok"]), [["gives-up", "Empty output: no fields"], ["answers", "ok"]]);
+});
 
 test("retryDelayMs honors 'try again in Xs' up to 10 s, waits 3 s on 503, never retries other errors", () => {
   const err = (statusCode: number | undefined, message: string) => Object.assign(new Error(message), { statusCode });

@@ -154,6 +154,7 @@ async function canonicalizeNames(facts: Fact[], onModel: OnModel, note: (m: stri
       system: CANONICAL_SYSTEM,
       prompt: pairs.map((p, i) => `${i}. ${p.entity} | ${p.attribute}`).join("\n"),
       schema: canonicalNamesSchema, maxOutputTokens: 2000,
+    emptyIf: (o) => !o.pairs.length && "no names mapped",
     });
     return applyCanonicalNames(facts, output.pairs);
   } catch {
@@ -226,6 +227,7 @@ async function findMissing(blocks: Block[], analysis: Analysis, outputLanguage: 
       `Output language: ${outputLanguage}\nChecklist:\n${checklist.map((f) => `- ${f}`).join("\n")}\n\n` +
       formatBlocks(blocks),
     schema: missingSchema, maxOutputTokens: 2500,
+    emptyIf: (o) => !o.fields.length && "no checklist field checked",
   });
   return toMissingItems(output.fields, checklist, blocks, LOW_SEVERITY_MISSING.has(analysis.docType));
 }

@@ -66,7 +66,16 @@ export const LLM_TIMEOUT_MS = 60_000;
  * One model attempt for one step of an agent; shown in the agent trace. `tokens` is the provider's
  * count when it answered, otherwise the estimate used by the rate limiter (input + max output).
  */
-export type ModelUse = { step: string; model: string; provider: Provider; ms: number; tokens?: number; error?: string };
+export type ModelUse = {
+  step: string;
+  model: string;
+  provider: Provider;
+  ms: number;
+  tokens?: number;
+  error?: string;
+  /** Not called: the circuit breaker marked the model unavailable (error says until when). */
+  skipped?: boolean;
+};
 export type OnModel = (use: ModelUse) => void;
 
 export type Provider = "groq" | "gemini" | "openrouter";
@@ -85,6 +94,16 @@ export const errorText = (e: unknown) => {
 };
 
 const MAX_HINTED_WAIT_S = 10;
+const isRateLimit = (e: unknown) => statusOf(e) === 429 || /rate limit/i.test(e instanceof Error ? e.message : "");
+
+/** The provider's "try again in 1h2m3.5s" / "retry in 450ms" hint, in milliseconds; null without one. */
+export function retryHintMs(message: string): number | null {
+  const hint = message.match(/(?:try again|retry) in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)(ms|s))?/i);
+  if (!hint || !(hint[1] || hint[2] || hint[3])) return null;
+  const seconds = Number(hint[1] ?? 0) * 3600 + Number(hint[2] ?? 0) * 60 + Number(hint[3] ?? 0) / (hint[4] === "ms" ? 1000 : 1);
+  return Math.ceil(seconds * 1000);
+}
+
 /**
  * How long to wait before the one retry on the same model, or null to fall back right away.
  * 429: the provider's "try again in Xs" when X ≤ 10 s (longer: fall back now), 2 s without a hint.
@@ -92,16 +111,49 @@ const MAX_HINTED_WAIT_S = 10;
  */
 export function retryDelayMs(e: unknown): number | null {
   const message = e instanceof Error ? e.message : "";
-  const status = statusOf(e);
-  if (status === 429 || /rate limit/i.test(message)) {
-    const hint = message.match(/(?:try again|retry) in (?:(\d+)m)?([\d.]+)(ms|s)\b/i);
-    if (!hint) return 2_000;
-    const seconds = Number(hint[1] ?? 0) * 60 + Number(hint[2]) / (hint[3] === "ms" ? 1000 : 1);
-    return seconds <= MAX_HINTED_WAIT_S ? Math.ceil(seconds * 1000) + 250 : null;
+  if (isRateLimit(e)) {
+    const hint = retryHintMs(message);
+    if (hint === null) return 2_000;
+    return hint <= MAX_HINTED_WAIT_S * 1000 ? hint + 250 : null;
   }
-  if (status === 503 || /high demand|overloaded/i.test(message)) return 3_000;
+  if (statusOf(e) === 503 || /high demand|overloaded/i.test(message)) return 3_000;
   return null;
 }
+
+// Circuit breaker: a model that hit its daily limit (or 3 rate limits within a minute) is skipped by every
+// agent until its reset time instead of being called and failing each time.
+// shortcut: in-process, per server instance; instances on Vercel each learn the limit once.
+const unavailableUntil = new Map<string, number>();
+const recentRateLimits = new Map<string, number[]>();
+const REPEATED_429S = 3;
+const DAILY_LIMIT_DEFAULT_MS = 3_600_000; // daily limit without a reset hint: check again in an hour
+const REPEATED_DEFAULT_MS = 60_000;
+
+/** Updates the breaker after a failed call. Returns the time until which the model is now skipped, if any. */
+export function tripBreaker(modelId: string, e: unknown, now = Date.now()): number | undefined {
+  if (!isRateLimit(e)) return undefined;
+  const message = e instanceof Error ? e.message : "";
+  const hint = retryHintMs(message);
+  if (/per day|\bTPD\b|\bRPD\b|daily/i.test(message)) {
+    unavailableUntil.set(modelId, now + (hint ?? DAILY_LIMIT_DEFAULT_MS));
+  } else {
+    const recent = [...(recentRateLimits.get(modelId) ?? []).filter((t) => t > now - 60_000), now];
+    recentRateLimits.set(modelId, recent);
+    if (recent.length >= REPEATED_429S) unavailableUntil.set(modelId, now + Math.max(hint ?? 0, REPEATED_DEFAULT_MS));
+  }
+  return unavailableUntil.get(modelId);
+}
+
+/** The time until which the breaker skips `modelId`, or undefined when it is available. */
+export function skippedUntil(modelId: string, now = Date.now()): number | undefined {
+  const until = unavailableUntil.get(modelId);
+  if (until && until > now) return until;
+  unavailableUntil.delete(modelId);
+  return undefined;
+}
+
+/** Tests only: forget every breaker state. */
+export const resetBreakers = () => (unavailableUntil.clear(), recentRateLimits.clear());
 
 // Per-model token budget (Groq free tier: 8 000 tokens/min per model). Calls that would exceed it wait in
 // this queue instead of all firing at once; each entry is corrected to the real usage once the call returns.
@@ -145,9 +197,12 @@ const modelName = (m: LanguageModel) => (typeof m === "string" ? m : m.modelId);
 export const verifierModels = (producer: Provider | undefined) =>
   producer === "gemini" ? MODELS.verifierForGemini : MODELS.verifierForGroq;
 
+const clockTime = (t: number) => new Date(t).toISOString().slice(11, 16) + " UTC";
+
 /**
  * Tries each model in order until one answers; reports every attempt, failed ones with their error
  * (status code first). A 429 / 503 gets one retry on the same model after `retryDelayMs` before moving on.
+ * A model the circuit breaker marked unavailable is skipped (reported with `skipped: true`), not called.
  * `tokensOf` lets the caller attach a token count to the attempt it reports.
  */
 export async function callWithFallback<T>(
@@ -160,16 +215,23 @@ export async function callWithFallback<T>(
 ): Promise<T> {
   let lastError: unknown = new Error(`No model configured for ${step}`);
   for (const model of models) {
+    const base = { step, model: modelName(model), provider: providerOf(model) };
+    const until = skippedUntil(base.model);
+    if (until) {
+      lastError = new Error(`${base.model} unavailable until ${clockTime(until)} (rate limit)`);
+      onModel({ ...base, ms: 0, skipped: true, error: `skipped: unavailable until ${clockTime(until)}` });
+      continue;
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       const start = Date.now();
       try {
         const result = await call(model);
-        onModel({ step, model: modelName(model), provider: providerOf(model), ms: Date.now() - start, tokens: tokensOf() });
+        onModel({ ...base, ms: Date.now() - start, tokens: tokensOf() });
         return result;
       } catch (e) {
         lastError = e;
-        const use = { step, model: modelName(model), provider: providerOf(model), ms: Date.now() - start };
-        onModel({ ...use, tokens: tokensOf(), error: errorText(e) });
+        onModel({ ...base, ms: Date.now() - start, tokens: tokensOf(), error: errorText(e) });
+        if (tripBreaker(base.model, e)) break; // daily limit or repeated 429s: no retry, skip it from now on
         const delay = attempt === 0 ? retryDelayMs(e) : null;
         if (delay === null) break;
         await wait(delay);
@@ -189,7 +251,20 @@ export function generateStructured<T>(
   models: LanguageModel[],
   step: string,
   onModel: OnModel,
-  { system, prompt, schema, maxOutputTokens }: { system: string; prompt: string; schema: z.ZodType<T>; maxOutputTokens: number },
+  {
+    system,
+    prompt,
+    schema,
+    maxOutputTokens,
+    emptyIf,
+  }: {
+    system: string;
+    prompt: string;
+    schema: z.ZodType<T>;
+    maxOutputTokens: number;
+    /** Says why a schema-valid answer is still empty (e.g. "no fields"); the attempt then counts as failed. */
+    emptyIf?: (output: T) => string | false;
+  },
 ): Promise<T> {
   // Input at ~3.5 characters per token, plus the JSON schema, plus the usual answer size: Groq counts the
   // tokens actually used (its errors report ~input), not the output cap, so the cap is not reserved in full.
@@ -216,6 +291,9 @@ export function generateStructured<T>(
       });
       tokens = result.usage.totalTokens ?? estimate;
       if (entry) entry.tokens = tokens; // the ledger keeps the real count once known
+      // A valid but empty answer (a model that "gave up") falls back to the next model like an error.
+      const empty = emptyIf?.(result.output);
+      if (empty) throw new Error(`Empty output: ${empty}`);
       return result.output;
     },
     sleep,

@@ -20,6 +20,7 @@ export async function structurer(
     system: SYSTEM,
     prompt: `Document type: ${analysis.docType}\nFields: ${fields.join(", ") || "(choose them)"}\n\n${formatBlocks(blocks)}`,
     schema: structurerLlmSchema, maxOutputTokens: 1500,
+    emptyIf: (o) => o.fields.every((f) => f.value === null || f.value === "" || (Array.isArray(f.value) && !f.value.length)) && "no field values",
   });
   const got = Object.fromEntries(output.fields.map((f) => [f.key, f.value]));
   // Requested fields: exactly those keys, in that order, null when the model skipped one.

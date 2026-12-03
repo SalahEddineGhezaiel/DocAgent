@@ -54,6 +54,7 @@ export async function gateKnowledgeBase(
       system: KB_GATE_SYSTEM,
       prompt: `${about ? `${about}\n` : ""}Document start:\n${formatBlocks(blocks).slice(0, 1500)}\n\nReference sources:\n${sources.join("\n\n")}`,
       schema: kbGateSchema, maxOutputTokens: 800,
+    emptyIf: (o) => !o.sources.length && "no source judged",
     });
     applicable = new Set(output.sources.filter((s) => s.applies && candidates.includes(s.source)).map((s) => s.source));
   }
