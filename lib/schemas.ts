@@ -116,10 +116,11 @@ export const verifierSchema = z.object({
       keep: z.boolean(),
       confidence: z.number().describe("0 to 1: how sure you are that the finding (or claim) is correct and useful"),
       reason: z.string().describe("one short sentence"),
+      quote: z.string().describe("dropping a 'missing' finding: the exact document text that gives the information; otherwise empty"),
     }),
   ),
 });
-export type Verdict = z.infer<typeof verifierSchema>["verdicts"][number];
+export type Verdict =z.infer<typeof verifierSchema>["verdicts"][number];
 
 /** A finding or summary claim the Verifier removed, kept for the UI's "removed" list. */
 export type RemovedFinding = { kind: "edit" | "issue" | "summary"; text: string; reason: string; confidence: number };

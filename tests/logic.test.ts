@@ -13,28 +13,57 @@ import {
 import { parseAskQuestions, scoreEval } from "../lib/eval.ts";
 import { toAskResult } from "../lib/ask.ts";
 import { applyVerdicts } from "../lib/agents/verifier.ts";
+import { keywordSearch } from "../lib/rag/bm25.ts";
+
+test("keywordSearch ranks by shared terms (accents and case ignored) and leaves out chunks with none", () => {
+  const chunk = (id: string, text: string) => ({ id, source: "document", text, embedding: [] });
+  const chunks = [
+    chunk("b1", "Le festival aura lieu à la salle des fêtes."),
+    chunk("b2", "Les associations peuvent s'inscrire jusqu'au 20 janvier 2027."),
+    chunk("b3", "Youssef s'occupe des affiches et des réseaux sociaux."),
+  ];
+  const hits = keywordSearch(chunks, "Quelle est la date limite pour S'INSCRIRE en janvier ?", 5);
+  assert.equal(hits[0].id, "b2");
+  assert.deepEqual(keywordSearch(chunks, "Qui s'occupe des AFFICHES ?", 1).map((h) => h.id), ["b3"]);
+  assert.deepEqual(keywordSearch(chunks, "prix billets", 5), []);
+});
 import { familyOf } from "../lib/models.ts";
 
-test("applyVerdicts drops rejected or low-confidence findings, never a code-proven contradiction", () => {
+test("applyVerdicts: drops rejected/low-confidence findings; never a contradiction; 'missing' only with a real quote", () => {
+  const blocks = [{ id: "b1", type: "paragraph" as const, text: "La réunion a eu lieu le 9 décembre 2026." }];
   const edit = (original: string) => ({ blockId: "b1", kind: "clarity" as const, original, suggestion: "x", reason: "r" });
-  const issue = (kind: "contradiction" | "missing", description: string) =>
+  const issue = (kind: "contradiction" | "missing" | "kb_conflict", description: string) =>
     ({ kind, severity: "high" as const, description, blockIds: ["b1"], evidence: [], kbSources: [] });
-  const v = (id: string, keep: boolean, confidence: number) => ({ id, keep, confidence, reason: `why ${id}` });
+  const v = (id: string, keep: boolean, confidence: number, quote = "") => ({ id, keep, confidence, reason: `why ${id}`, quote });
   const out = applyVerdicts(
     [edit("kept"), edit("meaning change"), edit("no verdict")],
-    [issue("contradiction", "budget 1 200 ≠ 1 500"), issue("missing", "date present"), issue("missing", "weak"), issue("missing", "fine")],
+    [
+      issue("contradiction", "budget 1 200 ≠ 1 500"),
+      issue("missing", "meeting date"),
+      issue("missing", "not required"),
+      issue("missing", "bad quote"),
+      issue("kb_conflict", "weak"),
+      issue("kb_conflict", "fine"),
+    ],
     [
       v("e0", true, 0.9),
       v("e1", false, 0.95),
       v("i0", false, 0.99), // the reviewer rejects the contradiction: the code guard keeps it
-      v("i1", false, 0.8),
-      v("i2", true, 0.4), // kept but below 0.6: dropped
-      v("i3", true, 1.7), // out-of-range confidence is clamped, still kept
+      v("i1", false, 0.9, "le 9 décembre 2026"), // present, with a quote that is in the document: dropped
+      v("i2", false, 0.9), // "not required", no quote: kept
+      v("i3", false, 0.9, "le 10 décembre"), // quote not in the document: kept
+      v("i4", true, 0.4), // kept but below 0.6: dropped
+      v("i5", true, 1.7), // out-of-range confidence is clamped, still kept
     ],
+    blocks,
   );
   assert.deepEqual(out.edits.map((e) => e.original), ["kept", "no verdict"]);
-  assert.deepEqual(out.issues.map((i) => i.description), ["budget 1 200 ≠ 1 500", "fine"]);
-  assert.deepEqual(out.removed.map((r) => [r.kind, r.reason]), [["edit", "why e1"], ["issue", "why i1"], ["issue", "why i2"]]);
+  assert.deepEqual(out.issues.map((i) => i.description), ["budget 1 200 ≠ 1 500", "not required", "bad quote", "fine"]);
+  assert.deepEqual(out.removed.map((r) => [r.kind, r.reason]), [
+    ["edit", "why e1"],
+    ["issue", 'why i1 Present: "le 9 décembre 2026"'],
+    ["issue", "why i4"],
+  ]);
 });
 
 test("familyOf maps trace model ids to the provider family", () => {
@@ -180,6 +209,38 @@ test("callWithFallback moves to the next model on failure, reports every attempt
     }),
     /down: model-b/,
   );
+});
+
+test("callWithFallback retries a 429/503 once on the same model, then falls back", async () => {
+  const [a, b] = ["model-a", "model-b"].map((modelId) => ({ modelId }) as unknown as LanguageModel);
+  const busy = Object.assign(new Error("This model is experiencing high demand"), { statusCode: 503 });
+  const calls: string[] = [];
+  const uses: ModelUse[] = [];
+  // a: busy, then answers on the retry
+  let first = true;
+  const r1 = await callWithFallback([a, b], "edits", (u) => uses.push(u), async (m) => {
+    calls.push((m as { modelId: string }).modelId);
+    if (first) throw ((first = false), busy);
+    return "ok";
+  }, 0);
+  assert.equal(r1, "ok");
+  assert.deepEqual(calls, ["model-a", "model-a"]);
+  // a: busy twice -> b; a non-transient error is not retried
+  calls.length = 0;
+  const r2 = await callWithFallback([a, b], "edits", () => {}, async (m) => {
+    calls.push((m as { modelId: string }).modelId);
+    if (m === a) throw busy;
+    return "from b";
+  }, 0);
+  assert.equal(r2, "from b");
+  assert.deepEqual(calls, ["model-a", "model-a", "model-b"]);
+  calls.length = 0;
+  await callWithFallback([a, b], "edits", () => {}, async (m) => {
+    calls.push((m as { modelId: string }).modelId);
+    if (m === a) throw new Error("Invalid API Key");
+    return "x";
+  }, 0);
+  assert.deepEqual(calls, ["model-a", "model-b"]);
 });
 
 test("chunkMarkdown makes one chunk per section, prefixed with its heading path", () => {

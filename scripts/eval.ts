@@ -23,7 +23,7 @@ const skip = (args.find((a) => a.startsWith("--skip="))?.slice(7) ?? "").split("
 const files = (await readdir("fixtures"))
   .filter((f) => f.endsWith(".md") && !f.endsWith(".expected.md") && f.includes(filter) && !skip.some((s) => f.includes(s)))
   .sort();
-type Row = { fixture: string; seconds: number; docType: string; score: EvalScore; askCorrect: number; askTotal: number; removed: number };
+type Row = { fixture: string; pipelineSeconds: number; checkSeconds: number; docType: string; score: EvalScore; askCorrect: number; askTotal: number; removed: number };
 const rows: Row[] = [];
 const crashed: string[] = [];
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -40,11 +40,14 @@ for (const [i, file] of files.entries()) {
   process.stdout.write(`${file}: running pipeline… `);
   const start = Date.now();
   const notes: string[] = [];
-  let result, judgement;
+  const failures: string[] = [];
+  let result, judgement, pipelineSeconds;
   try {
     result = await runPipeline(text, (e: ProgressEvent) => {
       if (e.status !== "running") notes.push(...(e.notes ?? []));
+      if (e.status === "failed") failures.push(`${e.agent}: ${(e.error ?? "").slice(0, 140)}`);
     });
+    pipelineSeconds = (Date.now() - start) / 1000; // what a user waits for; judge and Ask are timed apart
     process.stdout.write("judging… ");
     judgement = await judge(answerKey, findingsOf(result));
   } catch (e) {
@@ -53,7 +56,6 @@ for (const [i, file] of files.entries()) {
     crashed.push(file);
     continue;
   }
-  const seconds = (Date.now() - start) / 1000;
   const findings = findingsOf(result);
   const score = scoreEval(judgement, findings.map((f) => f.id));
 
@@ -74,7 +76,8 @@ for (const [i, file] of files.entries()) {
       : judged[answered.findIndex((x) => x.j === j)];
   });
   console.log("done");
-  rows.push({ fixture: file, seconds, docType: result.analysis.docType, score, askCorrect: verdicts.filter((v) => v.correct).length, askTotal: cases.length, removed: result.removed.length });
+  const checkSeconds = (Date.now() - start) / 1000 - pipelineSeconds!;
+  rows.push({ fixture: file, pipelineSeconds: pipelineSeconds!, checkSeconds, docType: result.analysis.docType, score, askCorrect: verdicts.filter((v) => v.correct).length, askTotal: cases.length, removed: result.removed.length });
 
   for (const item of score.missed) console.log(`  MISSED    ${item}`);
   for (const item of score.mustNotHits) console.log(`  MUST-NOT  ${item}`);
@@ -88,14 +91,15 @@ for (const [i, file] of files.entries()) {
   for (const n of notes) console.log(`  note      ${n}`);
   console.log(`  ${formatEmbeddingStats()}`);
   resetEmbeddingStats();
-  if (result.failedAgents.length) console.log(`  FAILED AGENTS: ${result.failedAgents.join(", ")}`);
+  for (const f of failures) console.log(`  FAILED    ${f}`);
 }
 
 const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)}%` : "—");
-const table = rows.map(({ fixture, seconds, docType, score: s, askCorrect, askTotal, removed }) => ({
+const table = rows.map(({ fixture, pipelineSeconds, checkSeconds, docType, score: s, askCorrect, askTotal, removed }) => ({
   fixture,
   docType,
-  time: `${seconds.toFixed(0)} s`,
+  pipeline: `${pipelineSeconds.toFixed(0)} s`,
+  "judge+ask": `${checkSeconds.toFixed(0)} s`,
   found: `${s.found}/${s.expected}`,
   missed: s.missed.length,
   "false pos.": s.falsePositives.length,

@@ -15,13 +15,14 @@ You receive the document blocks ([b1] …; "##" marks a heading, "-" a list item
 For each one return keep, a confidence from 0 to 1 that it is correct and useful, and a short reason. Drop it (keep = false) when:
 - it reports the same problem as another finding (keep the clearest one, drop the others);
 - it is an edit that adds, removes or changes meaning, facts, names, numbers or dates, or rewrites text that was already correct and clear (a spelling or grammar correction that keeps the meaning is exactly what edits are for: keep it when the original really is wrong);
-- it says information is missing or vague, but the document gives it, in any wording or form;
 - it cites a reference excerpt that does not support it, or applies a rule to something the rule is not about;
-- you cannot check it against the text.`;
+- you cannot check it against the text.
+"missing" findings follow one rule only: drop one ONLY if the document actually gives the information, and put the exact text that gives it in quote. Never drop a missing item because you think the field is not required: the checklist and the reference rules decide what is required. Otherwise keep it.
+quote is empty for every other verdict.`;
 
 const SUMMARY_SYSTEM = `You check a summary of a document against the document.
 You receive the document blocks, the problems found in it, and numbered summary claims.
-For each claim return keep, a confidence from 0 to 1 that it is supported, and a short reason. A claim is supported when the document blocks or the listed problems state it. Drop (keep = false) any claim that adds a fact, a date, a number, a cause or a judgement that neither of them states.`;
+For each claim return keep, a confidence from 0 to 1 that it is supported, and a short reason. A claim is supported when the document blocks or the listed problems state it. Drop (keep = false) any claim that adds a fact, a date, a number, a cause or a judgement that neither of them states. Leave quote empty.`;
 
 /** The Verifier drops a finding it marks keep = false, or keeps with a confidence below this. */
 export const MIN_CONFIDENCE = 0.6;
@@ -36,15 +37,19 @@ const describeIssue = (i: Issue) =>
 
 /**
  * Applies the verdicts. Guards: a contradiction is proven in code from canonical values, so it is never
- * dropped; a finding without a verdict is kept (a reviewer that skipped it has not shown it is wrong).
+ * dropped; a finding without a verdict is kept (a reviewer that skipped it has not shown it is wrong);
+ * a "missing" finding is dropped only with a quote that really is in the document (proof it is present).
  */
-export function applyVerdicts(edits: Edit[], issues: Issue[], verdicts: Verdict[]) {
+export function applyVerdicts(edits: Edit[], issues: Issue[], verdicts: Verdict[], blocks: Block[]) {
   const byId = new Map(verdicts.map((v) => [v.id, v]));
   const removed: RemovedFinding[] = [];
+  const quoted = (v: Verdict) => Boolean(v.quote.trim()) && blocks.some((b) => b.text.includes(v.quote.trim()));
   const keep = <T>(item: T, id: string, kind: "edit" | "issue", text: string) => {
     const v = byId.get(id);
     if (!rejects(v)) return true;
-    removed.push({ kind, text, reason: v!.reason, confidence: confidenceOf(v!) });
+    if ((item as Issue).kind === "missing" && !quoted(v!)) return true;
+    const proof = (item as Issue).kind === "missing" ? ` Present: "${v!.quote.trim()}"` : "";
+    removed.push({ kind, text, reason: v!.reason + proof, confidence: confidenceOf(v!) });
     return false;
   };
   return {
@@ -85,7 +90,7 @@ export async function verifyFindings(blocks: Block[], edits: Edit[], issues: Iss
       }),
     )
   ).flat();
-  return applyVerdicts(edits, issues, verdicts);
+  return applyVerdicts(edits, issues, verdicts, blocks);
 }
 
 /**

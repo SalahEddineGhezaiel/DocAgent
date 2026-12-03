@@ -80,32 +80,29 @@ ingest → Analyst
   4. Missing info: the model goes through a predefined checklist per docType (LLM-made only for "other") field by field: present / vague / absent, with a quote. Code keeps only checklist fields and only "vague" claims whose quote is in the document. A year alone is a vague date when a day is needed. Missing severity is capped at low for letters and emails. A "missing" item about the same subject as a contradiction is dropped in code.
   5. KB check (RAG): top-3 chunks per fact, relevance gate (below), then one LLM call judges all facts; code keeps only findings citing chunks actually retrieved for that fact. A KB-check failure (e.g. embedding quota) becomes a trace note, not an agent failure.
 - **Structurer** → `{ schemaName, fields }`, keys chosen from the docType, or exactly the keys passed in the `fields` option.
-- **Verifier** → `{ verdicts: [{ id, keep, confidence, reason }] }`. Findings produced by Groq are judged by Gemini and vice versa (with fallback). Dropped when `keep` is false or confidence < 0.6. Targets duplicates, meaning-changing edits, "missing" items that are present, findings the cited reference does not support. Guards in code: contradictions proven in code are never dropped; a finding without a verdict is kept; if the Verifier fails, findings stay and the UI says they are unverified. It also checks the Reporter's tldr/summary/key points: unsupported key points are removed, and the summary is regenerated once when the tldr or summary is unsupported. Removed items are returned as `result.removed` and listed in the UI ("Verifier: N removed").
+- **Verifier** → `{ verdicts: [{ id, keep, confidence, reason }] }`. Findings produced by Groq are judged by Gemini and vice versa (with fallback). Dropped when `keep` is false or confidence < 0.6. Targets duplicates, meaning-changing edits, findings the cited reference does not support. A "missing" item may be dropped ONLY when the information is present: the verdict must quote it, and code keeps the item unless the quote is really in the document (never dropped as "not required": the checklist and KB rules decide that). Guards in code: contradictions proven in code are never dropped; a finding without a verdict is kept; if the Verifier fails, findings stay and the UI says they are unverified. It also checks the Reporter's tldr/summary/key points: unsupported key points are removed, and the summary is regenerated once when the tldr or summary is unsupported. Removed items are returned as `result.removed` and listed in the UI ("Verifier: N removed").
 - **Reporter** → `{ tldr, summary, keyPoints }`, told which checks failed. The quality score is computed in code (`lib/score.ts`): 100 minus high=10, medium=5, low=2 per issue, edits count as low, floor 0.
 
 ## Model routing (lib/models.ts)
 Model ids live ONLY in this file. Current free-tier models:
 `groqFast` = `openai/gpt-oss-20b`, `groqBig` = `openai/gpt-oss-120b`, `geminiFlash` = `gemini-3.1-flash-lite`, `geminiEmbedding` = `gemini-embedding-001` (768 dims).
 ```ts
-analyst:           [groqFast, geminiFlash]
-editor:            [groqFast, geminiFlash]
-consistency:       [groqBig, geminiFlash]   // facts, names, missing info, KB gate, KB judge
-structurer:        [groqFast, geminiFlash]
-reporter:          [groqFast, geminiFlash]
-verifierForGroq:   [geminiFlash, groqBig]   // judges what Groq produced
-verifierForGemini: [groqBig, geminiFlash]   // judges what Gemini produced
-ask:               [groqBig, geminiFlash]   // /api/ask: KB gate + answer
-evalJudge:         [groqBig, geminiFlash]   // npm run eval only
+analyst, editor, structurer, reporter: [groqFast, groqBig, geminiFlash]
+consistency:       [groqBig, groqFast, geminiFlash]   // facts, names, missing info, KB gate, KB judge
+verifierForGroq:   [geminiFlash, groqBig, groqFast]   // judges what Groq produced
+verifierForGemini: [groqBig, groqFast, geminiFlash]   // judges what Gemini produced
+ask, evalJudge:    [groqBig, groqFast, geminiFlash]
 embeddings:        geminiEmbedding
 ```
-- `generateStructured(models, step, onModel, {system, prompt, schema})` runs one zod-validated call through `callWithFallback`: a timeout (60 s per call), rate limit, invalid JSON or schema mismatch moves on to the next model. Every attempt is reported to the trace.
+- Groq rate limits are per model, so each chain tries the other Groq model before Gemini.
+- `generateStructured(models, step, onModel, {system, prompt, schema})` runs one zod-validated call through `callWithFallback`: a timeout (60 s per call), rate limit, invalid JSON or schema mismatch moves on to the next model. A 429 / 503 ("high demand") first gets one retry on the same model after ~2 s. The SDK's own retries are off (`maxRetries: 0`). Every attempt is reported to the trace.
 - Free-tier limits seen so far: Gemini text 500 requests/day, Gemini embeddings 1 000 texts/day, Groq per-minute token limits (fallbacks cover them).
 
 ## RAG
 - **Knowledge base**: `knowledge/*.md`, chunked one chunk per heading section (prefixed with its heading path; sections over ~500 tokens split on paragraphs with ~50 tokens overlap), ids `source#n`, embedded by `npm run build-kb` into `data/kb-index.json` (`{id, source, text, embedding}[]`), bundled with the app and searched in memory.
 - **Relevance gate** (`lib/rag/gate.ts`): a source is used for a document only if (1) its best chunk reaches cosine 0.6 against the document, and (2) an LLM says it is about the same event, organization or subject. Similarity alone cannot separate same-language documents (0.78 related vs 0.73 unrelated on the fixtures), so the LLM decides.
 - **Extra reference docs**: the `knowledgeBase` prop / request field (`{name, text}[]`) is chunked and embedded per request on top of the index.
-- **Ask** (`/api/ask`): blocks embedded per document (cached with the gate result), top-5 blocks + top-3 chunks from gated sources, nothing above cosine 0.5 = "Not found in the document or knowledge base." without an LLM call. The answer is a list of sentences, each with citations (`b4`, `kb:source#n`); code drops sentences citing anything not retrieved, and no grounded sentence = "not found".
+- **Ask** (`/api/ask`): blocks embedded per document (cached with the gate result), top-5 blocks + top-3 chunks from gated sources, nothing above cosine 0.5 = "Not found in the document or knowledge base." without an LLM call. The answer is a list of sentences, each with citations (`b4`, `kb:source#n`); code drops sentences citing anything not retrieved, and no grounded sentence = "not found". If embedding fails (quota, outage), Ask uses keyword search (BM25, `lib/rag/bm25.ts`) over blocks and KB chunks, the KB gate skips its similarity step (the LLM decides), and the answer carries a note.
 - **Embedding cache** (`lib/rag/embed.ts`): by sha256 of model, dims, task type and text; in memory always, on disk in `.cache/embeddings/` outside production (dev, scripts, eval; gitignored). Only uncached texts are sent, deduplicated, in one `embedMany` call. Usage is printed by the scripts and logged by the API routes.
 
 ### Swapping the knowledge base
@@ -129,7 +126,7 @@ Props: `knowledgeBase`, `fields`, `language` (explanations and summary; edits st
 | `npm test` | Code-only tests (no API calls) |
 | `npm run pipeline -- [file.md]` | Runs the agents on a file (default: the festival fixture) and prints everything |
 | `npm run build-kb` | Rebuilds `data/kb-index.json` from `knowledge/` |
-| `npm run eval` | Runs every fixture, one at a time with a pause, and grades findings ("Expected findings", "Must NOT flag") and Ask answers ("Ask questions") from its `*.expected.md` with an LLM judge; prints found/missed/false positives, precision, recall, verifier removals, Ask accuracy |
+| `npm run eval` | Runs every fixture, one at a time with a pause, and grades findings ("Expected findings", "Must NOT flag") and Ask answers ("Ask questions") from its `*.expected.md` with an LLM judge; prints found/missed/false positives, precision, recall, verifier removals, Ask accuracy, pipeline time and judge+Ask time |
 | `npm run eval -- <name>` / `-- --skip=a,b` / `-- --no-ask` | Only matching fixtures / leave some out / skip Ask (saves embeddings) |
 | `GET /api/health` | Whether `GEMINI_API_KEY` and `GROQ_API_KEY` are set |
 

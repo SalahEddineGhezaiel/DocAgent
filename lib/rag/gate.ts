@@ -27,19 +27,22 @@ export function sourcesAboveThreshold(hits: Hit[][], min: number) {
 
 /**
  * Both gates. `hits` are knowledge-base search results for pieces of the document (facts or blocks);
+ * null when embeddings are unavailable: gate 1 is skipped and every source goes to the LLM check.
  * `about` is extra context on the document (type, topics), may be empty. Returns the applicable
  * sources and a note for the trace.
  */
 export async function gateKnowledgeBase(
   kb: EmbeddedChunk[],
-  hits: Hit[][],
+  hits: Hit[][] | null,
   blocks: Block[],
   about: string,
   models: LanguageModel[],
   onModel: OnModel,
 ): Promise<{ applicable: Set<string>; note: string }> {
-  const { best, candidates } = sourcesAboveThreshold(hits, KB_MIN_SIMILARITY);
-  const scores = [...best].map(([s, v]) => `${s} ${v.toFixed(2)}`).join(", ");
+  const { best, candidates } = hits
+    ? sourcesAboveThreshold(hits, KB_MIN_SIMILARITY)
+    : { best: new Map<string, number>(), candidates: [...new Set(kb.map((c) => c.source))] };
+  const scores = hits ? [...best].map(([s, v]) => `${s} ${v.toFixed(2)}`).join(", ") : "not measured, no embeddings";
   let applicable = new Set<string>();
   if (candidates.length) {
     // Gate 2: one LLM yes/no per candidate source, from the document's start and each source's outline.
