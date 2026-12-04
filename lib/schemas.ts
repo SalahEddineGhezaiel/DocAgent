@@ -48,12 +48,13 @@ export const DOC_TYPES = [
   "email",
   "product_sheet",
   "procedure",
+  "exhibit_card",
   "other",
 ] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
 export const analysisSchema = z.object({
-  docType: z.enum(DOC_TYPES),
+  docType: z.enum(DOC_TYPES).describe("exhibit_card = a museum label or card describing one exhibit"),
   language: z.string().describe("ISO 639-1 code of the document's language, e.g. fr, en"),
   audience: z.string(),
   sections: z.array(z.object({ title: z.string(), blockIds: z.array(z.string()) })),

@@ -111,6 +111,7 @@ export const CHECKLISTS: Record<Exclude<DocType, "other">, string[]> = {
     "version or last update date",
   ],
   email: ["subject", "greeting", "clear request or purpose", "signature or sender name"],
+  exhibit_card: ["title", "date (year)", "inventor or team (named)", "room", "description", "impact", "real or future (imagined)"],
 };
 
 // Only checklist fields can be reported missing, so the email checklist leaves out recipient and send date

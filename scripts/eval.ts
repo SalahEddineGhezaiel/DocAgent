@@ -28,6 +28,13 @@ const files = (await readdir("fixtures"))
   .filter((f) => f.endsWith(".md") && !f.endsWith(".expected.md") && f.includes(filter) && !skip.some((s) => f.includes(s)))
   .sort();
 type Row = { fixture: string; pipelineSeconds: number; checkSeconds: number; docType: string; score: EvalScore; askCorrect: number; askTotal: number; removed: number };
+// Test-only reference documents (e.g. the festival rules): passed with every run on top of the live
+// knowledge base, and the relevance gate decides which source applies to each fixture.
+const testKnowledge = await Promise.all(
+  (await readdir(path.join("fixtures", "knowledge")).catch(() => [] as string[]))
+    .filter((f) => f.endsWith(".md"))
+    .map(async (f) => ({ name: path.basename(f, ".md"), text: await readFile(path.join("fixtures", "knowledge", f), "utf8") })),
+);
 const rows: Row[] = [];
 const crashed: string[] = [];
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -51,7 +58,7 @@ for (const [i, file] of files.entries()) {
       if (e.status !== "running") notes.push(...(e.notes ?? []));
       if (e.status !== "running") for (const m of e.models ?? []) if (m.error) failures.push(`${e.agent}/${m.step} ${m.model}${m.skipped ? " SKIPPED" : ` (${(m.ms / 1000).toFixed(1)} s)`}: ${m.error.slice(0, 140)}`);
       if (e.status === "failed") failures.push(`${e.agent} FAILED: ${(e.error ?? "").slice(0, 140)}`);
-    });
+    }, { knowledgeBase: testKnowledge });
     pipelineSeconds = (Date.now() - start) / 1000; // what a user waits for; judge and Ask are timed apart
     process.stdout.write("judging… ");
     judgement = await judge(answerKey, findingsOf(result));
@@ -69,7 +76,7 @@ for (const [i, file] of files.entries()) {
   process.stdout.write("asking… ");
   const cases = skipAsk ? [] : parseAskQuestions(answerKey);
   const answers: (AskResult | Error)[] = [];
-  for (const c of cases) answers.push(await ask({ question: c.question, text }).catch((e) => new Error(errorText(e))));
+  for (const c of cases) answers.push(await ask({ question: c.question, text, knowledgeBase: testKnowledge }).catch((e) => new Error(errorText(e))));
   const answered = cases.flatMap((c, j) => (answers[j] instanceof Error ? [] : [{ c, j, a: answers[j] as AskResult }]));
   const judged = answered.length
     ? await judgeAsk(answered.map((x) => x.c), answered.map((x) => x.a)).catch(() => answered.map(() => ({ correct: false, reason: "judge failed" })))

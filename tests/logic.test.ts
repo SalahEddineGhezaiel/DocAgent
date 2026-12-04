@@ -392,7 +392,7 @@ test("callWithFallback retries a 429/503 once on the same model, then falls back
 });
 
 test("chunkMarkdown makes one chunk per section, prefixed with its heading path", () => {
-  const chunks = chunkMarkdown(readFileSync("knowledge/reglement-festival.md", "utf8"), "reglement");
+  const chunks = chunkMarkdown(readFileSync("fixtures/knowledge/reglement-festival.md", "utf8"), "reglement");
   assert.deepEqual(chunks.map((c) => c.id), ["reglement#1", "reglement#2", "reglement#3", "reglement#4"]);
   assert.match(chunks[1].text, /^Règlement du Festival Solidaire 2026 > Article 2 — Bénévoles\n\n.*maximum 50 bénévoles/);
 });
@@ -410,7 +410,7 @@ test("knowledgeBaseTexts works without vectors; hasVectors says when cosine sear
   assert.ok(texts.some((c) => c.id === "extra#1" && c.embedding.length === 0));
   assert.equal(hasVectors(texts), false); // the extra doc has no vector: keyword search
   assert.equal(hasVectors(knowledgeBaseTexts()), true); // the prebuilt index alone has vectors
-  assert.ok(keywordSearch(texts, "maximum de bénévoles", 1)[0].id.startsWith("reglement-festival"));
+  assert.ok(keywordSearch(texts, "ciseaux génétiques CRISPR", 1)[0].id.startsWith("catalogue-musee")); // the museum catalogue
 });
 
 test("search ranks by cosine similarity and rejects a dimension mismatch", () => {

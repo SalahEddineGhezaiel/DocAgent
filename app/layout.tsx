@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "DocAgent",
-  description: "AI document review: wording, consistency, structured data and summary.",
+  title: "Museum of Human Achievements 2006–2046 · Exhibit card checker",
+  description: "Check museum exhibit cards: clear wording, facts that match the catalogue, key data, and answers with citations.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
